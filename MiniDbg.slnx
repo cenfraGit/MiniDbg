@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="DebugProjectTest/DebugProjectTest.csproj" />
+  <Project Path="MiniDbg.Tests/MiniDbg.Tests.csproj" />
+  <Project Path="MiniDbg/MiniDbg.csproj" />
+</Solution>
