@@ -1,4 +1,4 @@
-# MiniDbg
+# MiniDbg (made by claude)
 
 A minimal command-line .NET debugger, gdb-flavoured. Spawns a target console app under
 the CLR debugging API, binds source-line breakpoints, and lets you inspect locals.
