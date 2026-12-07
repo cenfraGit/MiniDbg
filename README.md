@@ -15,6 +15,10 @@ dotnet build
 ./MiniDbg/bin/Debug/net10.0-windows/MiniDbg.exe DebugProjectTest/bin/Debug/net10.0/DebugProjectTest.exe
 ```
 
+This opens the full-screen view (below). Add `--cli` for the plain line-by-line prompt shown
+here. The plain prompt is also used automatically when input is piped in, which is what
+scripts and agents do.
+
 The target can be an `.exe` (apphost) or a `.dll` - a bare DLL is not executable, so it is
 run through the `dotnet` muxer, which means the pid you see is the muxer's.
 
@@ -30,10 +34,10 @@ run through the `dotnet` muxer, which means the pid you see is the muxer's.
 (minidbg) continue
 ```
 
-### Full-screen mode
+### Full-screen mode (the default)
 
 ```bash
-./MiniDbg/bin/Debug/net10.0-windows/MiniDbg.exe --tui <path-to-exe>
+./MiniDbg/bin/Debug/net10.0-windows/MiniDbg.exe <path-to-exe>
 ```
 
 Full-screen view with source, locals, call stack, threads and output panes. The command
@@ -49,7 +53,7 @@ To watch the GC, run the test app in its `alloc` mode (about 40 seconds of garba
 periodic gen1/gen2 collections and large arrays), then press F2:
 
 ```
-minidbg --tui DebugProjectTest/bin/Debug/net10.0/DebugProjectTest.exe --args alloc
+minidbg DebugProjectTest/bin/Debug/net10.0/DebugProjectTest.exe --args alloc
 ```
 
 | key | |
@@ -101,7 +105,7 @@ While the target is paused at a breakpoint the numbers stop moving.
 | `print <path>` | `print person.Home.City`, `print nums[2]` |
 | `set <path> = <value>` | assign to a primitive |
 | `catch throw\|unhandled\|off` | exception policy |
-| `list [line]`, `threads`, `thread <id>`, `gc`, `info`, `input <text>` | |
+| `list [line]`, `threads`, `thread <id or name>`, `gc`, `info`, `input <text>` | |
 
 Flags: `--break Program.cs:63`, `--eval run`, `--attach <pid>`, `--args`,
 `--no-color`, `--no-redirect`.

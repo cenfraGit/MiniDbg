@@ -71,7 +71,7 @@ public static class MiniDbgRunner
         var script = string.Join("\n", commands) + "\n";
 
         // debugger flags must precede the target, which is the first positional argument
-        var args = string.IsNullOrEmpty(debuggerArgs) ? "" : debuggerArgs + " ";
+        var args = "--cli " + (string.IsNullOrEmpty(debuggerArgs) ? "" : debuggerArgs + " ");
 
         // an attach run has no target path at all
         if (debuggerArgs?.Contains("--attach") != true)

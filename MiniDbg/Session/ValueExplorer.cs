@@ -99,6 +99,7 @@ public sealed class ValueExplorer
     string FormatObject(ICorDebugObjectValue obj)
     {
         var name = TypeNameOf(obj) ?? "object";
+        var shown = GenericName(obj) ?? name;
 
         if (PrimitiveWrappers.Contains(name)) return Format(Field(obj, "m_value"));
 
@@ -115,12 +116,35 @@ public sealed class ValueExplorer
                 if (Number(Field(obj, "_dateData")) is { } data)
                 {
                     // the top two bits are the kind, the rest are ticks
-                    var ticks = data & 0x3FFFFFFFFFFFFFFFL;
-                    var text = new DateTime(ticks).ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
-                    var fraction = ticks % TimeSpan.TicksPerSecond;
-                    if (fraction != 0) text += "." + fraction.ToString("D7").TrimEnd('0');
+                    var text = DateText(data & 0x3FFFFFFFFFFFFFFFL);
                     return ((data >> 62) & 3) == 1 ? text + "Z" : text;
                 }
+                break;
+
+            case "System.DateTimeOffset":
+                // stored as utc ticks plus an offset in minutes
+                if (Field(obj, "_dateTime") is ICorDebugObjectValue utc && Number(Field(utc, "_dateData")) is { } utcData
+                    && Number(Field(obj, "_offsetMinutes")) is { } minutes)
+                {
+                    var local = (utcData & 0x3FFFFFFFFFFFFFFFL) + minutes * TimeSpan.TicksPerMinute;
+                    return $"{DateText(local)} {(minutes < 0 ? "-" : "+")}{Math.Abs(minutes) / 60:00}:{Math.Abs(minutes) % 60:00}";
+                }
+                break;
+
+            case "System.TimeSpan":
+                if (Number(Field(obj, "_ticks")) is { } span) return new TimeSpan(span).ToString("c", CultureInfo.InvariantCulture);
+                break;
+
+            case "System.Guid":
+                var g = "_a _b _c _d _e _f _g _h _i _j _k".Split(' ').Select(f => Number(Field(obj, f))).ToArray();
+                if (g.All(v => v != null))
+                    return new Guid((int)g[0]!.Value, (short)g[1]!.Value, (short)g[2]!.Value, (byte)g[3]!.Value, (byte)g[4]!.Value,
+                        (byte)g[5]!.Value, (byte)g[6]!.Value, (byte)g[7]!.Value, (byte)g[8]!.Value, (byte)g[9]!.Value,
+                        (byte)g[10]!.Value).ToString();
+                break;
+
+            case "System.Collections.Generic.KeyValuePair`2":
+                if (Field(obj, "key") is { } key && Field(obj, "value") is { } val) return $"[{Format(key)}, {Format(val)}]";
                 break;
 
             case "System.Nullable`1":
@@ -129,16 +153,81 @@ public sealed class ValueExplorer
                 break;
 
             case "System.Collections.Generic.List`1":
-                if (Number(Field(obj, "_size")) is { } size) return $"{{{name}}} Count = {size}";
+                if (Number(Field(obj, "_size")) is { } size) return $"{{{shown}}} Count = {size}";
                 break;
 
-            case "System.Collections.Generic.Dictionary`2":
+            case "System.Collections.Generic.Queue`1" or "System.Collections.Generic.Stack`1":
+                if (Number(Field(obj, "_size")) is { } items) return $"{{{shown}}} Count = {items}";
+                break;
+
+            case "System.Collections.Generic.Dictionary`2" or "System.Collections.Generic.HashSet`1":
                 if (Number(Field(obj, "_count")) is { } count && Number(Field(obj, "_freeCount")) is { } free)
-                    return $"{{{name}}} Count = {count - free}";
+                    return $"{{{shown}}} Count = {count - free}";
                 break;
         }
 
-        return EnumText(obj) ?? "{" + name + "}";
+        if (name.StartsWith("System.ValueTuple`"))
+        {
+            var items = new List<string>();
+            for (var i = 1; i <= 7 && Field(obj, "Item" + i) is { } item; i++) items.Add(Format(item));
+            if (items.Count > 0) return "(" + string.Join(", ", items) + ")";
+        }
+
+        if (EnumText(obj) is { } enumText) return enumText;
+
+        // an exception is mostly its message
+        if (name.EndsWith("Exception") && Field(obj, "_message") is { } message && Format(message) != "null")
+            return $"{{{shown}}} {Format(message)}";
+
+        return "{" + shown + "}";
+    }
+
+    static string DateText(long ticks)
+    {
+        var text = new DateTime(ticks).ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+        var fraction = ticks % TimeSpan.TicksPerSecond;
+        return fraction == 0 ? text : text + "." + fraction.ToString("D7").TrimEnd('0');
+    }
+
+    /// "List<int>" for an instance of a generic type, null for any other type. the type
+    /// arguments are only known from the runtime's exact type, not from metadata.
+    string? GenericName(ICorDebugObjectValue obj)
+    {
+        try
+        {
+            if (obj is not ICorDebugValue2 v2) return null;
+            v2.GetExactType(out var type);
+            var text = TypeText(type);
+            return text != null && text.Contains('<') ? text : null;
+        }
+        catch { return null; }
+    }
+
+    string? TypeText(ICorDebugType type)
+    {
+        type.GetType(out var kind);
+        if (ElementName(kind) is { Length: > 0 } primitive) return primitive;
+
+        var arguments = new List<string>();
+        type.EnumerateTypeParameters(out var parameters);
+        var slot = new ICorDebugType[1];
+        while (parameters.Next(1, slot, out var got) == 0 && got == 1)
+            arguments.Add(TypeText(slot[0]) ?? "?");
+
+        if (kind == CorElementType.SzArray) return (arguments.Count > 0 ? arguments[0] : "object") + "[]";
+
+        type.GetClass(out var klass);
+        klass.GetToken(out var typeDef);
+        klass.GetModule(out var module);
+        var name = _symbolsFor(DebugSession.GetModuleName(module))?.GetTypeName(typeDef);
+        if (name == null) return null;
+        if (arguments.Count == 0) return name;
+
+        // List`1 -> List<int>; the namespace is noise once there are type arguments to read
+        var tick = name.IndexOf('`');
+        if (tick >= 0) name = name[..tick];
+        name = name[(name.LastIndexOf('.') + 1)..];
+        return $"{name}<{string.Join(", ", arguments)}>";
     }
 
     /// the enum member name, "A | B" for flags, or the plain number when nothing matches.
@@ -233,7 +322,8 @@ public sealed class ValueExplorer
                 var inner = Unwrap(first);
                 if (inner is ICorDebugArrayValue nested) element = ArrayTypeName(nested, withSizes: false);
                 else if (inner is ICorDebugStringValue) element = "string";
-                else if (inner is ICorDebugObjectValue o && TypeNameOf(o) is { } n) element = n[(n.LastIndexOf('.') + 1)..];
+                else if (inner is ICorDebugObjectValue o && TypeNameOf(o) is { } n)
+                    element = GenericName(o) ?? n[(n.LastIndexOf('.') + 1)..];
             }
         }
 
@@ -267,6 +357,36 @@ public sealed class ValueExplorer
             for (uint i = 0; i < Math.Min(size, 200); i++)
                 if (items.GetElementAtPosition(i, out var element) >= 0 && element != null)
                     result.Add(new LocalVariable($"[{i}]", Format(element), IsArgument: false));
+            return result;
+        }
+
+        if (name == "System.Collections.Generic.HashSet`1")
+        {
+            if (Number(Field(obj, "_count")) is not { } used || Unwrap(Field(obj, "_entries")) is not ICorDebugArrayValue slots)
+                return null;
+            for (uint i = 0; i < used && result.Count < 200; i++)
+            {
+                if (slots.GetElementAtPosition(i, out var slot) < 0 || slot is not ICorDebugObjectValue entry) continue;
+                if (Number(Field(entry, "Next")) is < -1) continue;
+                result.Add(new LocalVariable($"[{result.Count}]", Format(Field(entry, "Value")), IsArgument: false));
+            }
+            return result;
+        }
+
+        if (name is "System.Collections.Generic.Queue`1" or "System.Collections.Generic.Stack`1")
+        {
+            if (Number(Field(obj, "_size")) is not { } size || Unwrap(Field(obj, "_array")) is not ICorDebugArrayValue ring)
+                return null;
+            ring.GetCount(out var capacity);
+            var isQueue = name.EndsWith("Queue`1");
+            var head = isQueue ? Number(Field(obj, "_head")) ?? 0 : 0;
+            for (long i = 0; i < Math.Min(size, 200) && capacity > 0; i++)
+            {
+                // a queue is a ring starting at its head. a stack lists its top first.
+                var index = isQueue ? (head + i) % capacity : size - 1 - i;
+                if (ring.GetElementAtPosition((uint)index, out var element) >= 0 && element != null)
+                    result.Add(new LocalVariable($"[{i}]", Format(element), IsArgument: false));
+            }
             return result;
         }
 

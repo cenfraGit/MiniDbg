@@ -117,7 +117,7 @@ sealed class Options
     public List<string> StartupCommands = [];
     public bool NoColor;
     public bool NoRedirect;
-    public bool Tui;
+    public bool Tui = true;
 
     public static Options Parse(string[] argv)
     {
@@ -131,7 +131,9 @@ sealed class Options
                     options.NoColor = true;
                     break;
                 case "--tui":
-                    options.Tui = true;
+                    break;
+                case "--cli":
+                    options.Tui = false;
                     break;
                 case "--no-redirect":
                     options.NoRedirect = true;
@@ -156,6 +158,9 @@ sealed class Options
                     break;
             }
         }
+
+        // the full-screen view needs a real keyboard, so piped input gets the line mode
+        if (Console.IsInputRedirected) options.Tui = false;
 
         // a .minidbgrc in the working directory runs before the interactive prompt
         try

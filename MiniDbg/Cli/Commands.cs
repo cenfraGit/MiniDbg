@@ -191,10 +191,19 @@ sealed class Commands(DebugSession session, Renderer renderer, Options options)
                 break;
 
             case "thread":
-                if (rest.Length == 0 || !uint.TryParse(rest[0], out var wantThread))
+                if (rest.Length == 0)
                 {
-                    Renderer.Error("usage: thread <id>");
+                    Renderer.Error("usage: thread <id or name>");
                     break;
+                }
+
+                // an id, or part of a thread's name or entry method for scripts that cannot know the ids
+                if (!uint.TryParse(rest[0], out var wantThread))
+                {
+                    var found = session.GetThreads().FirstOrDefault(t => t.IsManaged
+                        && (t.Name ?? t.Entry ?? "").Contains(rest[0], StringComparison.OrdinalIgnoreCase));
+                    if (found == null) { Renderer.Error($"no managed thread matching '{rest[0]}'"); break; }
+                    wantThread = found.Id;
                 }
                 if (!session.SelectThread(wantThread)) { Renderer.Error($"no thread {wantThread}"); break; }
                 renderer.ShowLocation(session, listSource: true);
@@ -310,7 +319,7 @@ sealed class Commands(DebugSession session, Renderer renderer, Options options)
           delete [id]            delete one breakpoint, or all of them
           enable / disable <id>  toggle a breakpoint without deleting it
           set <path> = <value>   assign to a primitive local, argument or field
-          thread <id>            switch to another managed thread
+          thread <id|name>      switch to another managed thread (by id or part of its name)
           continue               resume until the next breakpoint
           next                   step over the current line
           step                   step into a call on the current line

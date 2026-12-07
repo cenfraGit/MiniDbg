@@ -24,6 +24,7 @@ class Program
         Objects();
         Collections();
         Closures();
+        Framework();
         Generic<int>(5, "g");
         Async().GetAwaiter().GetResult();
         return 0;
@@ -81,6 +82,22 @@ class Program
         List<int> list = [10, 20, 30];
         Dictionary<string, int> map = new() { ["one"] = 1 };
         Console.WriteLine("collections");                               // bp:collections
+    }
+
+    static void Framework()
+    {
+        TimeSpan span = new TimeSpan(1, 2, 3);
+        Guid id = new Guid("11111111-2222-3333-4444-555555555555");
+        DateTimeOffset stamp = new DateTimeOffset(2020, 1, 2, 3, 4, 5, TimeSpan.FromHours(1));
+        HashSet<int> set = [1, 2, 3];
+        Queue<int> queue = new();
+        queue.Enqueue(1); queue.Enqueue(2); queue.Enqueue(3); queue.Dequeue(); queue.Enqueue(4); queue.Enqueue(5);
+        Stack<int> stack = new();
+        stack.Push(1); stack.Push(2); stack.Push(3);
+        KeyValuePair<string, int> pair = new("k", 5);
+        (int, string) tuple = (1, "a");
+        Exception error = new InvalidOperationException("bad");
+        Console.WriteLine("framework");                                 // bp:framework
     }
 
     static void Closures()

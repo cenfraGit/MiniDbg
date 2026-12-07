@@ -21,6 +21,43 @@ public class ThreadAndGcTests
     }
 
     [Fact]
+    public void EachThreadShowsItsOwnStackAndLocals()
+    {
+        var worker = MiniDbgRunner.Line("worker");
+        var output = MiniDbgRunner.Run(
+            [$"break Program.cs {worker}", "run",
+             "bt", "locals",
+             "thread Program.Main", "bt",
+             "thread minidbg-worker", "bt", "locals",
+             "exit"],
+            targetArgs: "threads");
+
+        // the breakpoint is hit on the worker, and its locals are the worker's
+        var first = output.IndexOf("*** breakpoint hit ***", StringComparison.Ordinal);
+        Assert.True(first >= 0, output);
+        Assert.Contains("seed = 21", output);
+
+        // the main thread is parked in Join: RunThreads and Main on its stack, not Worker
+        var mainStack = output[output.IndexOf("Program.RunThreads", StringComparison.Ordinal)..];
+        Assert.Contains("Program.Main", mainStack);
+        Assert.DoesNotContain("Program.Worker", mainStack[..mainStack.IndexOf("Program.Main", StringComparison.Ordinal)]);
+
+        // switching back gives the worker's frames again
+        var afterSwitch = mainStack[mainStack.IndexOf("Program.Main", StringComparison.Ordinal)..];
+        Assert.Contains("Program.Worker", afterSwitch);
+        Assert.Contains("doubled = 42", afterSwitch);
+    }
+
+    [Fact]
+    public void SelectingAThreadThatDoesNotExistSaysSo()
+    {
+        var worker = MiniDbgRunner.Line("worker");
+        var output = MiniDbgRunner.Run(
+            [$"break Program.cs {worker}", "run", "thread nothing-like-this", "exit"], targetArgs: "threads");
+        Assert.Contains("no managed thread matching", output);
+    }
+
+    [Fact]
     public void GcCommandReportsCollectionsAndAllocationsAfterTheTargetExits()
     {
         var output = MiniDbgRunner.Run(["run", "gc", "exit"], targetArgs: "gc");

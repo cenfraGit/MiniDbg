@@ -91,13 +91,86 @@ public class ValueTests
     {
         var output = Stop("collections", "print list", "print list[1]", "print list[9]", "print map");
 
-        HasLocal(output, "list", "{System.Collections.Generic.List`1} Count = 3");
+        HasLocal(output, "list", "{List<int>} Count = 3");
         HasLocal(output, "[0]", "10");
         HasLocal(output, "[2]", "30");
         HasLocal(output, "list[1]", "20");
-        HasLocal(output, "map", "{System.Collections.Generic.Dictionary`2} Count = 1");
+        HasLocal(output, "map", "{Dictionary<string, int>} Count = 1");
         HasLocal(output, "[\"one\"]", "1");
         Assert.Contains("out of range", output);
+    }
+
+    [Fact]
+    public void CommonFrameworkTypesShowTheirValues()
+    {
+        var output = Stop("framework", "print set", "print queue", "print stack");
+
+        HasLocal(output, "span", "01:02:03");
+        HasLocal(output, "id", "11111111-2222-3333-4444-555555555555");
+        HasLocal(output, "stamp", "2020-01-02 03:04:05 +01:00");
+        HasLocal(output, "pair", "[\"k\", 5]");
+        HasLocal(output, "tuple", "(1, \"a\")");
+        HasLocal(output, "error", "{System.InvalidOperationException} \"bad\"");
+        HasLocal(output, "set", "{HashSet<int>} Count = 3");
+        HasLocal(output, "queue", "{Queue<int>} Count = 4");
+        HasLocal(output, "stack", "{Stack<int>} Count = 3");
+    }
+
+    [Fact]
+    public void QueueAndStackListTheirItemsInOrder()
+    {
+        // the queue has wrapped around its buffer, which is the case an off-by-one would break
+        var queue = Stop("framework", "print queue");
+        Assert.Matches(@"\[0\] = 2\s+\[1\] = 3\s+\[2\] = 4\s+\[3\] = 5", queue);
+
+        var stack = Stop("framework", "print stack");
+        Assert.Matches(@"\[0\] = 3\s+\[1\] = 2\s+\[2\] = 1", stack);
+
+        var set = Stop("framework", "print set");
+        Assert.Matches(@"\[0\] = 1\s+\[1\] = 2\s+\[2\] = 3", set);
+    }
+
+    /// a release build is where a debugger is most likely to show a stale or wrong value, so
+    /// build one and require the same answers
+    [Fact]
+    public void ReleaseBuildsShowTheSameValues()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "minidbg-release-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var project = Path.Combine(MiniDbgRunner.RepoRoot, "DebugProjectValues", "DebugProjectValues.csproj");
+            var build = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                "dotnet", $"build \"{project}\" -c Release -o \"{folder}\" --nologo -v q")
+            { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false })!;
+            build.StandardOutput.ReadToEnd();
+            build.WaitForExit();
+            Assert.Equal(0, build.ExitCode);
+
+            string Release(string marker)
+            {
+                var line = MiniDbgRunner.Line(marker, MiniDbgRunner.ValuesSource);
+                return MiniDbgRunner.Run([$"break Program.cs {line}", "run", "locals", "exit"],
+                    targetExe: Path.Combine(folder, "DebugProjectValues.exe"));
+            }
+
+            var primitives = Release("primitives");
+            HasLocal(primitives, "i", "-42");
+            HasLocal(primitives, "ul", "18000000000000000000");
+            HasLocal(primitives, "text", "\"hi\"");
+            HasLocal(primitives, "col", "Green");
+            HasLocal(primitives, "m", "12.34");
+
+            var collections = Release("collections");
+            HasLocal(collections, "list", "{List<int>} Count = 3");
+
+            var async = Release("async");
+            HasLocal(async, "before", "1");
+            HasLocal(async, "after", "2");
+        }
+        finally
+        {
+            try { Directory.Delete(folder, recursive: true); } catch { }
+        }
     }
 
     [Fact]

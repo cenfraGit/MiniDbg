@@ -309,6 +309,34 @@ public interface ICorDebugILFrame
 }
 
 [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+[Guid("5E0B54E7-D88A-4626-9420-A691E0A78B49")]
+public interface ICorDebugValue2
+{
+    void GetExactType(out ICorDebugType ppType);
+}
+
+[ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+[Guid("D613F0BB-ACE1-4C19-BD72-E4C08D5DA7F5")]
+public interface ICorDebugType
+{
+    void GetType(out CorElementType ty);
+    void GetClass(out ICorDebugClass ppClass);
+    void EnumerateTypeParameters(out ICorDebugTypeEnum ppTyParEnum);
+}
+
+[ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+[Guid("10F27499-9DF2-43CE-8333-A321D7C99CB4")]
+public interface ICorDebugTypeEnum
+{
+    void Skip(uint celt);
+    void Reset();
+    void Clone(out IntPtr ppEnum);
+    void GetCount(out uint pcelt);
+    [PreserveSig]
+    int Next(uint celt, [Out, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 0)] ICorDebugType[] types, out uint pceltFetched);
+}
+
+[ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 [Guid("CC7BCB0A-8A68-11d2-983C-0000F808342D")]
 public interface ICorDebugValueEnum
 {
