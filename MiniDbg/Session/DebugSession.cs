@@ -882,13 +882,17 @@ public sealed class DebugSession : IDisposable
         foreach (var (slot, name) in locals.OrderBy(kv => kv.Key))
         {
             if (ilFrame!.GetLocalVariable((uint)slot, out var value) < 0 || value == null) continue;
-            result.Add(new LocalVariable(name, Explorer.Format(value), IsArgument: false));
+            var text = Explorer.Format(value);
+            result.Add(new LocalVariable(name, text, IsArgument: false));
+            result.AddRange(Explorer.Hoisted(name, value, text));
         }
 
         foreach (var (index, name) in args.OrderBy(kv => kv.Key))
         {
             if (ilFrame!.GetArgument((uint)index, out var value) < 0 || value == null) continue;
-            result.Add(new LocalVariable(name, Explorer.Format(value), IsArgument: true));
+            var text = Explorer.Format(value);
+            result.Add(new LocalVariable(name, text, IsArgument: true));
+            result.AddRange(Explorer.Hoisted(name, value, text));
         }
 
         // no pdb for this frame: fall back to raw slots so something is still shown

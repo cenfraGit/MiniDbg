@@ -31,4 +31,24 @@ public class ThreadAndGcTests
         Assert.Contains("Induced", output);
         Assert.Contains("System.Byte[]", output);
     }
+
+    /// the target prints the runtime's own collection counts. those are cumulative per
+    /// generation (CollectionCount(1) includes gen2), the monitor's are exclusive, so the
+    /// two views have to add up the same way.
+    [Fact]
+    public void GcCountsMatchWhatTheRuntimeReportsAboutItself()
+    {
+        var output = MiniDbgRunner.Run(["run", "gc", "exit"], targetArgs: "gc");
+
+        var truth = Regex.Match(output, @"gc-counts (\d+) (\d+) (\d+)");
+        var seen = Regex.Match(output, @"collections\s+gen0 (\d+)\s+gen1 (\d+)\s+gen2 (\d+)");
+        Assert.True(truth.Success && seen.Success, output);
+
+        var (c0, c1, c2) = (int.Parse(truth.Groups[1].Value), int.Parse(truth.Groups[2].Value), int.Parse(truth.Groups[3].Value));
+        var (g0, g1, g2) = (int.Parse(seen.Groups[1].Value), int.Parse(seen.Groups[2].Value), int.Parse(seen.Groups[3].Value));
+
+        Assert.Equal(c2, g2);
+        Assert.Equal(c1, g1 + g2);
+        Assert.Equal(c0, g0 + g1 + g2);
+    }
 }

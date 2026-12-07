@@ -42,26 +42,31 @@ public static class MiniDbgRunner
 
     public static string DebuggerExe => FindExe("MiniDbg", "MiniDbg.exe");
     public static string TargetExe => FindExe("DebugProjectTest", "DebugProjectTest.exe");
+    public static string ValuesExe => FindExe("DebugProjectValues", "DebugProjectValues.exe");
+    public static readonly string ValuesSource =
+        Path.Combine(RepoRoot, "DebugProjectValues", "Program.cs");
 
     /// resolves a "// bp:name" marker comment in the fixture to its 1-based line number,
     /// so tests never hardcode line numbers that shift when the fixture is edited.
-    public static int Line(string marker)
+    public static int Line(string marker, string? source = null)
     {
-        var lines = File.ReadAllLines(FixtureSource);
+        source ??= FixtureSource;
+        var lines = File.ReadAllLines(source);
         var pattern = new Regex(@"//\s*bp:" + Regex.Escape(marker) + @"\s*$");
 
         for (var i = 0; i < lines.Length; i++)
             if (pattern.IsMatch(lines[i]))
                 return i + 1;
 
-        throw new InvalidOperationException($"marker 'bp:{marker}' not found in {FixtureSource}");
+        throw new InvalidOperationException($"marker 'bp:{marker}' not found in {source}");
     }
 
     public static string Run(
         IEnumerable<string> commands,
         string? targetArgs = null,
         string? debuggerArgs = null,
-        int timeoutMs = 90_000)
+        int timeoutMs = 90_000,
+        string? targetExe = null)
     {
         var script = string.Join("\n", commands) + "\n";
 
@@ -71,7 +76,7 @@ public static class MiniDbgRunner
         // an attach run has no target path at all
         if (debuggerArgs?.Contains("--attach") != true)
         {
-            args += $"\"{TargetExe}\"";
+            args += $"\"{targetExe ?? TargetExe}\"";
             if (!string.IsNullOrEmpty(targetArgs)) args += $" {targetArgs}";
         }
 

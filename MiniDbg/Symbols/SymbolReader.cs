@@ -106,6 +106,44 @@ public sealed class SymbolReader : IDisposable
         catch { return null; }
     }
 
+    /// the named values of an enum, or null when the type is not an enum
+    public (List<(string Name, long Value)> Members, bool Flags)? GetEnumMembers(uint typeDefToken)
+    {
+        if (_md == null) return null;
+
+        try
+        {
+            var type = _md.GetTypeDefinition((TypeDefinitionHandle)MetadataTokens.Handle((int)typeDefToken));
+            if (type.BaseType.Kind != HandleKind.TypeReference) return null;
+            var baseType = _md.GetTypeReference((TypeReferenceHandle)type.BaseType);
+            if (_md.GetString(baseType.Name) != "Enum" || _md.GetString(baseType.Namespace) != "System") return null;
+
+            var members = new List<(string, long)>();
+            foreach (var handle in type.GetFields())
+            {
+                var field = _md.GetFieldDefinition(handle);
+                if ((field.Attributes & FieldAttributes.Literal) == 0) continue;
+                var constant = _md.GetConstant(field.GetDefaultValue());
+                var raw = _md.GetBlobReader(constant.Value).ReadConstant(constant.TypeCode);
+                members.Add((_md.GetString(field.Name), raw is ulong u ? unchecked((long)u) : Convert.ToInt64(raw)));
+            }
+
+            var flags = false;
+            foreach (var handle in type.GetCustomAttributes())
+            {
+                var attribute = _md.GetCustomAttribute(handle);
+                if (attribute.Constructor.Kind != HandleKind.MemberReference) continue;
+                var ctor = _md.GetMemberReference((MemberReferenceHandle)attribute.Constructor);
+                if (ctor.Parent.Kind == HandleKind.TypeReference
+                    && _md.GetString(_md.GetTypeReference((TypeReferenceHandle)ctor.Parent).Name) == "FlagsAttribute")
+                    flags = true;
+            }
+
+            return (members, flags);
+        }
+        catch { return null; }
+    }
+
     /// instance fields of a type *and its base types*, with the tokens
     /// ICorDebugObjectValue.GetFieldValue needs and the type that declares each one.
     /// an exception object, for example, keeps its text in Exception._message, several

@@ -502,7 +502,7 @@ public interface ICorDebugArrayValue
     void GetElementTypeOfArray(out CorElementType pType);
     void GetRank(out uint pnRank);
     void GetCount(out uint pnCount);
-    void _UnusedGetDimensions();
+    void GetDimensions(uint cdim, IntPtr dims);
     void _UnusedHasBaseIndicies();
     void _UnusedGetBaseIndicies();
     void _UnusedGetElement();

@@ -19,6 +19,8 @@
     <ProjectReference Include="..\MiniDbg\MiniDbg.csproj" />
     <ProjectReference Include="..\DebugProjectTest\DebugProjectTest.csproj"
                       ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" />
+    <ProjectReference Include="..\DebugProjectValues\DebugProjectValues.csproj"
+                      ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" />
   </ItemGroup>
 
 </Project>

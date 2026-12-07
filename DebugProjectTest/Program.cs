@@ -162,6 +162,8 @@ static class Program
         GC.Collect(0);
         GC.Collect(2);
         GC.KeepAlive(keep);
+        // the runtime's own counts, which the gc tests compare the debugger's numbers against
+        Console.WriteLine($"gc-counts {GC.CollectionCount(0)} {GC.CollectionCount(1)} {GC.CollectionCount(2)}");
         Thread.Sleep(1500);
         return 0;
     }
