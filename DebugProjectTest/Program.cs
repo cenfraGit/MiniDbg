@@ -27,7 +27,7 @@ static class Program
         {
             "hang" => RunHang(),
             "threads" => RunThreads(),
-            "crash" => RunCrash(), "gc" => RunGc(),   // one line so the lines below keep their numbers
+            "crash" => RunCrash(), "gc" => RunGc(), "alloc" => RunAlloc(),   // one line so the lines below keep their numbers
             _ => RunDefault(),
         };
     }
@@ -131,6 +131,25 @@ static class Program
             spins++;                                                // bp:hang-body
             Thread.Sleep(50);
         }
+    }
+
+    // about 40 seconds of steady garbage with a growing live set, so the memory panel has
+    // something to show: gen0 collections all the time, gen1 and gen2 now and then, and a
+    // large array every few seconds for the loh column
+    static int RunAlloc()
+    {
+        var keep = new List<byte[]>();
+        var end = DateTime.UtcNow.AddSeconds(40);
+        for (var round = 1; DateTime.UtcNow < end; round++)
+        {
+            for (var i = 0; i < 2000; i++) _ = new byte[1000];
+            if (round % 5 == 0) keep.Add(new byte[200_000]);
+            if (round % 10 == 0) GC.Collect(1);
+            if (round % 25 == 0) GC.Collect(2);
+            Thread.Sleep(100);
+        }
+        GC.KeepAlive(keep);
+        return 0;
     }
 
     // forces collections and allocations for the gc tests. the monitor needs a moment to

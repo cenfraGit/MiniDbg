@@ -18,11 +18,15 @@ sealed class MemoryView : View
     readonly List<long> _history = [];
     GcSnapshot? _snapshot;
 
-    public void Update(GcSnapshot snapshot)
+    /// a paused target does not change, so it adds nothing to the history
+    public void Update(GcSnapshot snapshot, bool paused)
     {
         _snapshot = snapshot;
-        _history.Add(snapshot.PrivateWorkingSet);
-        if (_history.Count > 300) _history.RemoveAt(0);
+        if (!paused)
+        {
+            _history.Add(snapshot.PrivateWorkingSet);
+            if (_history.Count > 300) _history.RemoveAt(0);
+        }
 
         var title = "memory / gc - " + snapshot.Status;
         if (Title != title) Title = title;
@@ -65,7 +69,9 @@ sealed class MemoryView : View
         // left column: the process as a whole, then the heap
         var memory = $"memory {Renderer.Bytes(s.PrivateWorkingSet)}";
         Put(0, 0, memory, bright);
-        Put(memory.Length + 1, 0, Sparkline(left - memory.Length - 1), gen[0]);
+        var spark = Sparkline(left - memory.Length - 1);
+        if (spark.Length > 0) Put(memory.Length + 1, 0, spark, gen[0]);
+        else Put(memory.Length + 1, 0, "steady", dim);
 
         Put(0, 1, $"allocating {Renderer.Bytes(s.AllocBytesPerSecond)}/s", bright);
         Put(24, 1, $"working set {Renderer.Bytes(s.WorkingSet)}", dim);
@@ -143,7 +149,7 @@ sealed class MemoryView : View
         var samples = _history.Skip(Math.Max(0, _history.Count - width)).ToList();
         var lo = samples.Min();
         var hi = samples.Max();
-        return string.Concat(samples.Select(v =>
-            Levels[hi == lo ? 3 : (int)((v - lo) * (Levels.Length - 1) / (hi - lo))]));
+        if (hi == lo) return "";
+        return string.Concat(samples.Select(v => Levels[(int)((v - lo) * (Levels.Length - 1) / (hi - lo))]));
     }
 }

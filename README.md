@@ -43,7 +43,14 @@ to the exe, so a program split over several files or projects lists all of them.
 `open` (or Ctrl+O) pops up a filter box over the file list. `open shop` opens the one
 file matching "shop"; if several match it lists them. The file opens at the top, F9 sets a
 breakpoint on its cursor line, and when the program stops in another file the view
-follows it.
+follows it. C# files are syntax highlighted.
+
+To watch the GC, run the test app in its `alloc` mode (about 40 seconds of garbage with
+periodic gen1/gen2 collections and large arrays), then press F2:
+
+```
+minidbg --tui DebugProjectTest/bin/Debug/net10.0/DebugProjectTest.exe --args alloc
+```
 
 | key | |
 |---|---|

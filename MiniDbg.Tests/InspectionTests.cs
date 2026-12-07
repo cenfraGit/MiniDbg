@@ -118,7 +118,8 @@ public class InspectionTests
         // the hang loop sits in Thread.Sleep, so the leaf frame has no il at all
         var hangBody = MiniDbgRunner.Line("hang-body");
         var output = MiniDbgRunner.Run(
-            ["run", "interrupt", "bt", "locals", "exit"], targetArgs: "hang", timeoutMs: 60_000);
+            [$"break Program.cs {hangBody}", "run", "delete 1", "continue", "interrupt", "bt", "locals", "exit"],
+            targetArgs: "hang", timeoutMs: 60_000);
 
         Assert.Contains("*** interrupted ***", output);
         Assert.Contains("[native frame]", output);

@@ -330,7 +330,7 @@ sealed class Tui
         _memory.Visible = show;
         // 12 rows are taken by the output pane and command line, 11 more by the memory panel
         _source.Height = show ? Dim.Fill(23) : Dim.Fill(12);
-        if (show) _memory.Update(_session.Gc.Snapshot());
+        if (show) _memory.Update(_session.Gc.Snapshot(), _session.IsStopped);
         _input.SetFocus();
     }
 
@@ -341,7 +341,7 @@ sealed class Tui
     {
         try
         {
-            if (_memory.Visible) _memory.Update(_session.Gc.Snapshot());
+            if (_memory.Visible) _memory.Update(_session.Gc.Snapshot(), _session.IsStopped);
 
             if (++_ticks % 2 == 0 && _session.IsRunning && !_session.IsStopped)
             {
@@ -532,6 +532,7 @@ sealed class Tui
 sealed class SourceView : View
 {
     string[] _lines = [];
+    ColorName16?[][] _colors = [];
     int _top;
     int _lastHeight;
 
@@ -549,6 +550,7 @@ sealed class SourceView : View
             try { _lines = System.IO.File.ReadAllLines(file); }
             catch { return false; }
             File = file;
+            _colors = Highlighter.Colorize(file, _lines);
             _top = 0;
             CursorLine = 1;
         }
@@ -559,6 +561,17 @@ sealed class SourceView : View
         ScrollTo(CursorLine);
         SetNeedsDraw();
         return true;
+    }
+
+    static ColorName16?[] ExpandTabs(string line, ColorName16?[] colors)
+    {
+        var result = new List<ColorName16?>();
+        for (var i = 0; i < line.Length; i++)
+        {
+            var c = i < colors.Length ? colors[i] : null;
+            for (var k = 0; k < (line[i] == '\t' ? 4 : 1); k++) result.Add(c);
+        }
+        return [.. result];
     }
 
     void ScrollTo(int line)
@@ -643,8 +656,24 @@ sealed class SourceView : View
             var text = _lines[n - 1].Replace("\t", "    ");
             text = text.Length > width - gutter ? text[..Math.Max(0, width - gutter)] : text.PadRight(width - gutter);
 
-            SetAttribute(n == Current ? currentAttr : n == CursorLine && HasFocus ? cursorAttr : normal);
-            AddStr(text);
+            if (n == Current || (n == CursorLine && HasFocus))
+            {
+                SetAttribute(n == Current ? currentAttr : cursorAttr);
+                AddStr(text);
+                continue;
+            }
+
+            // draw in runs of one color; tabs were widened to 4 spaces so colors are re-expanded the same way
+            var colors = ExpandTabs(_lines[n - 1], _colors[n - 1]);
+            for (var i = 0; i < text.Length;)
+            {
+                var color = i < colors.Length ? colors[i] : null;
+                var j = i;
+                while (j < text.Length && (j < colors.Length ? colors[j] : null) == color) j++;
+                SetAttribute(color is { } c ? new Attribute(c, normal.Background) : normal);
+                AddStr(text[i..j]);
+                i = j;
+            }
         }
         return true;
     }

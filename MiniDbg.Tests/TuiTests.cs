@@ -75,3 +75,21 @@ public class TuiTests
         Assert.Equal(["first", "second", ""], lines);
     }
 }
+
+public class HighlighterTests
+{
+    [Fact]
+    public void ColorsKeywordsStringsAndCommentsAndKeepsMultiLineComments()
+    {
+        string[] lines = ["int x = 5; // hi", "var s = \"a\";", "/* one", "two */ return;"];
+        var colors = Cli.Highlighter.Colorize("a.cs", lines);
+
+        Assert.NotNull(colors[0][0]);                 // int
+        Assert.NotNull(colors[0][8]);                 // 5
+        Assert.NotNull(colors[0][12]);                // comment
+        Assert.NotNull(colors[1][9]);                 // string
+        Assert.Null(colors[0][5]);                    // plain identifier area (the = sign)
+        Assert.NotNull(colors[3][1]);                 // inside a comment that began on an earlier line
+        Assert.All(Cli.Highlighter.Colorize("a.txt", lines)[0], c => Assert.Null(c));
+    }
+}
