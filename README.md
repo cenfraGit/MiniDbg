@@ -331,6 +331,39 @@ For the record, these are adjacent and easy to transpose:
 | ICorDebugStringValue | `CC7BCAFD-...` |
 | ICorDebugValueEnum | `CC7BCB0A-...` |
 
+## Agent mode (`--json`)
+
+```bash
+MiniDbg.exe --json <path-to-exe> [--break Program.cs:63]
+```
+
+A line protocol for scripts and AI agents: one request per line on stdin, exactly one JSON
+reply per request on stdout. The first line out is `{"ready":true,"protocol":1,...}`.
+
+A request is a plain command (`next`) or an object: `{"id": 7, "cmd": "print i * 2", "timeoutMs": 5000}`.
+Every reply has `ok`, `cmd`, `state` and the `id` if one was sent:
+
+```json
+{"id":1,"ok":true,"cmd":"run","text":"*** breakpoint hit ***
+  at Program.cs:63 ...",
+ "state":{"status":"stopped","selectedFrame":0,
+          "stop":{"reason":"breakpoint","file":"...\Program.cs","line":63,"method":"Program.Counter"}}}
+{"ok":true,"cmd":"locals","data":[{"name":"sum","value":"0","isArgument":false}, ...],"state":{...}}
+{"ok":false,"cmd":"print","error":"no local or argument named nope","state":{...}}
+```
+
+- `locals`, `bt`/`where`, `threads`, `print`, `info` and `gc` answer in `data` as structured
+  JSON. Every other command answers in `text`, the same words the line prompt prints.
+- `state.status` is `idle`, `running`, `stopped` or `exited`. While stopped, `state.stop`
+  says why (`breakpoint`, `step`, `interrupt`, `exception`), where, and in which method.
+- Anything the program printed arrives in `programOutput` (`stdout` / `stderr`), apart from
+  debugger text. Debugger notices such as "breakpoint 1 bound" arrive in `messages`.
+- `run`, `continue`, `next`, `step` and `finish` wait for the next stop, up to `timeoutMs`
+  (30 s by default). If the program is still going the reply has `"timedOut":true` and
+  `"status":"running"`. `wait` waits again, `interrupt` stops it.
+- A failed command is `"ok":false` with an `error`; the session carries on. Bad JSON gets an
+  error reply too. Closing stdin ends the session.
+
 ## Expressions
 
 `print` and breakpoint conditions (`break Program.cs 63 if i > 1 && name == "Ada"`) take

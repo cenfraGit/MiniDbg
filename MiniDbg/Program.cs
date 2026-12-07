@@ -14,9 +14,10 @@ public static class Program
 
         var renderer = new Renderer();
         using var session = new DebugSession();
-        renderer.Attach(session);
+        if (!options.Json) renderer.Attach(session);
         var commands = new Commands(session, renderer, options);
 
+        if (options.Json) return JsonMode.Run(session, renderer, commands, options);
         if (options.Tui) return Tui.Run(session, renderer, commands, options);
 
         Console.WriteLine(Theme.Prefix("minidbg") + " - minimal .net debugger. type 'help' for commands.");
@@ -118,6 +119,7 @@ sealed class Options
     public bool NoColor;
     public bool NoRedirect;
     public bool Tui = true;
+    public bool Json;
 
     public static Options Parse(string[] argv)
     {
@@ -134,6 +136,11 @@ sealed class Options
                     break;
                 case "--cli":
                     options.Tui = false;
+                    break;
+                case "--json":
+                    options.Json = true;
+                    options.Tui = false;
+                    options.NoColor = true;
                     break;
                 case "--no-redirect":
                     options.NoRedirect = true;
