@@ -577,6 +577,9 @@ public sealed class ValueExplorer
 
             if (target is ICorDebugObjectValue obj)
             {
+                // a value shown as itself (decimal, a date, an enum, a nullable) has no parts worth listing
+                if (!FormatObject(obj).StartsWith('{')) return children;
+
                 if (CollectionChildren(obj) is { } items) return items;
 
                 obj.GetClass(out var klass);
@@ -591,7 +594,7 @@ public sealed class ValueExplorer
                     var owner = ClassFor(module, klass, typeDef, declaring);
                     if (owner == null) continue;
                     if (obj.GetFieldValue(owner, token, out var field) < 0 || field == null) continue;
-                    children.Add(new LocalVariable(name, Format(field), IsArgument: false));
+                    children.Add(new LocalVariable(PropertyName(name), Format(field), IsArgument: false));
                 }
             }
         }
@@ -659,7 +662,9 @@ public sealed class ValueExplorer
 
             var symbols = _symbolsFor(DebugSession.GetModuleName(module));
             var fields = symbols?.GetFields(typeDef) ?? [];
+            // an auto-property keeps its value in a hidden field, which a path should reach by the property's name
             var match = fields.FirstOrDefault(f => string.Equals(f.Name, step, StringComparison.Ordinal));
+            if (match.Token == 0) match = fields.FirstOrDefault(f => f.Name == $"<{step}>k__BackingField");
 
             if (match.Token == 0) { error = $"no field named {step}"; return null; }
 
@@ -674,6 +679,10 @@ public sealed class ValueExplorer
 
         return current;
     }
+
+    /// "<Name>k__BackingField" is how the compiler names the hidden field behind an auto-property
+    static string PropertyName(string field) =>
+        field.StartsWith('<') && field.EndsWith(">k__BackingField") ? field[1..^">k__BackingField".Length] : field;
 
     static IEnumerable<string> SplitPath(string path)
     {

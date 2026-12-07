@@ -9,6 +9,8 @@ struct Point { public int X; public int Y; }
 
 struct Pair { public string Name; public Point At; }
 
+record Account(string Name, int Age) { public string Tag { get; set; } = ""; }
+
 class Node { public int Value; public Node? Next; }
 
 class Base { public int BaseField = 7; }
@@ -74,6 +76,7 @@ class Program
         int[][] jagged = [[1], [2, 3]];
         int[,] grid = new int[2, 2];
         string[] words = ["a", "b"];
+        Account acct = new Account("Ada", 36) { Tag = "vip" };
         Console.WriteLine("objects");                                   // bp:objects
     }
 

@@ -87,6 +87,30 @@ public class ValueTests
     }
 
     [Fact]
+    public void AutoPropertiesAreReachedAndListedByTheirPropertyName()
+    {
+        var output = Stop("objects", "print acct.Name", "print acct.Tag + \"!\"", "print acct");
+
+        HasLocal(output, "acct.Name", "\"Ada\"");
+        HasLocal(output, "acct.Tag + \"!\"", "\"vip!\"");
+        HasLocal(output, "Name", "\"Ada\"");
+        HasLocal(output, "Age", "36");
+        Assert.DoesNotContain("BackingField", output);
+    }
+
+    [Fact]
+    public void ValuesShownAsThemselvesAreNotExpandedIntoTheirInternals()
+    {
+        var output = Stop("primitives", "print m", "print when", "print col", "print maybe");
+
+        HasLocal(output, "m", "12.34");
+        Assert.DoesNotContain("_flags", output);
+        Assert.DoesNotContain("_dateData", output);
+        Assert.DoesNotContain("value__", output);
+        Assert.DoesNotContain("hasValue", output);
+    }
+
+    [Fact]
     public void ListsAndDictionariesShowTheirContents()
     {
         var output = Stop("collections", "print list", "print list[1]", "print list[9]", "print map");
