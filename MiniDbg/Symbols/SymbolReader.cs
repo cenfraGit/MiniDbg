@@ -299,6 +299,21 @@ public sealed class SymbolReader : IDisposable
         return ranges;
     }
 
+    /// every source file the compiler recorded, as the paths it saw at build time
+    public IEnumerable<string> Documents()
+    {
+        if (_pdb == null) yield break;
+        foreach (var handle in _pdb.Documents)
+            yield return _pdb.GetString(_pdb.GetDocument(handle).Name);
+    }
+
+    /// the source file holding Main, so the tui has something to show before the first stop
+    public string? EntryPointDocument()
+    {
+        var token = _pe?.PEHeaders.CorHeader?.EntryPointTokenOrRelativeVirtualAddress ?? 0;
+        return token != 0 && TryGetLineForOffset((uint)token, uint.MaxValue, out var file, out _) ? file : null;
+    }
+
     public bool TryGetLineForOffset(uint methodToken, uint ilOffset, out string file, out int line)
     {
         file = "";

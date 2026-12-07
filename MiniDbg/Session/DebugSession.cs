@@ -68,6 +68,9 @@ public sealed class DebugSession : IDisposable
     /// the engine's only output channel. it never writes to the console itself.
     public event Action<DebugEvent>? Event;
 
+    /// gc and allocation figures for the running target
+    public GcMonitor Gc { get; } = new();
+
     public bool IsRunning => _running;
     public bool HasExited => _exited;
     public bool IsStopped => _stoppedThread != null;
@@ -84,6 +87,9 @@ public sealed class DebugSession : IDisposable
             .Select(b => new BreakpointInfo(b.Id, b.File, b.RequestedLine, b.BoundLine, b.Bound,
                 b.Native.Count, b.Enabled, b.OneShot, b.Condition, b.HitCount))
             .ToList();
+
+    public IReadOnlyList<string> GetSourceFiles() =>
+        _symbols.ToArray().SelectMany(s => s.Documents()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
     public bool SetBreakpointEnabled(int id, bool enabled)
     {
@@ -137,6 +143,7 @@ public sealed class DebugSession : IDisposable
     public void Launch(string targetPath, IEnumerable<string> args, bool redirectStdio = true)
     {
         if (_running) throw new InvalidOperationException("already running");
+        ForgetPreviousProcess();
 
         var cmdline = BuildCommandLine(targetPath, args);
         var workDir = Path.GetDirectoryName(Path.GetFullPath(targetPath))!;
@@ -193,6 +200,26 @@ public sealed class DebugSession : IDisposable
 
         _running = true;
         Emit(new AttachedEvent());
+        Gc.Start(_pid);
+    }
+
+    /// a second run is a new process: modules, symbols and native breakpoints from the
+    /// last one are dead handles. breakpoints themselves are kept and rebind as modules load.
+    void ForgetPreviousProcess()
+    {
+        _modules.Clear();
+        foreach (var s in _symbols) s.Dispose();
+        _symbols.Clear();
+        _modulesSeen = 0;
+        _exited = false;
+        _child?.Dispose();
+        _child = null;
+
+        foreach (var bp in _breakpoints)
+        {
+            bp.Native.Clear();
+            bp.Bound = false;
+        }
     }
 
     /// attaches to a process that is already running. dbgshim's RegisterForRuntimeStartup
@@ -204,6 +231,7 @@ public sealed class DebugSession : IDisposable
         if (_running) throw new InvalidOperationException("already running");
 
         using (var probe = System.Diagnostics.Process.GetProcessById((int)pid)) { }
+        ForgetPreviousProcess();
 
         _pid = pid;
         _attached = true;
@@ -242,6 +270,7 @@ public sealed class DebugSession : IDisposable
         WaitForModulesToSettle();
 
         Emit(new AttachedEvent());
+        Gc.Start(_pid);
     }
 
     void WaitForModulesToSettle(int quietMs = 400, int maxMs = 5000)
@@ -414,6 +443,14 @@ public sealed class DebugSession : IDisposable
 
         if (bp is { OneShot: true }) DeleteBreakpoint(bp.Id);
 
+        // a step that lands on a breakpoint raises both events. the breakpoint wins, so
+        // the step is dropped here and its late StepComplete is ignored below.
+        if (_stepper != null)
+        {
+            try { _stepper.Deactivate(); } catch { }
+            _stepper = null;
+        }
+
         _pendingException = null;
         _stops.Enqueue(StopKind.Breakpoint);
         _stopSignal.Release();
@@ -514,10 +551,13 @@ public sealed class DebugSession : IDisposable
         }
     }
 
-    internal void OnStepComplete(ICorDebugAppDomain appDomain, ICorDebugThread thread)
+    /// returns false for a step we already gave up on, so the caller resumes instead
+    internal bool OnStepComplete(ICorDebugAppDomain appDomain, ICorDebugThread thread, ICorDebugStepper stepper)
     {
+        if (_stepper == null || !SameComObject(_stepper, stepper)) return false;
         _stepper = null;
         SignalStop(StopKind.Step, appDomain, thread);
+        return true;
     }
 
     void SignalStop(StopKind kind, ICorDebugAppDomain appDomain, ICorDebugThread thread)
@@ -867,21 +907,52 @@ public sealed class DebugSession : IDisposable
     public IReadOnlyList<ThreadInfo> GetThreads()
     {
         var result = new List<ThreadInfo>();
+        var os = OsThreads.Read(_pid).ToDictionary(t => t.Id);
 
         uint stoppedId = 0;
         if (_stoppedThread != null) { try { _stoppedThread.GetID(out stoppedId); } catch { } }
 
+        // the runtime only lists its threads while the target is stopped
         foreach (var thread in EnumerateThreads())
         {
             try
             {
                 thread.GetID(out var id);
                 thread.GetUserState(out var state);
-                result.Add(new ThreadInfo(id, state, id == stoppedId));
+                os.Remove(id, out var info);
+                result.Add(new ThreadInfo(id, state, id == stoppedId, true, info?.Name,
+                    EntryMethod(thread), info?.Cpu ?? default, info?.State ?? "", Gc.AllocatedBy(id)));
             }
             catch { }
         }
+
+        // whatever is left is not managed code: the runtime's own helpers, mostly
+        foreach (var info in os.Values.OrderBy(t => t.Id))
+            result.Add(new ThreadInfo(info.Id, 0, false, false, info.Name, null, info.Cpu, info.State, Gc.AllocatedBy(info.Id)));
+
         return result;
+    }
+
+    /// the outermost frame that is the user's own code. the very bottom of a thread's
+    /// stack is runtime plumbing (Thread.StartCallback and friends), which says nothing
+    /// about what the thread is for.
+    string? EntryMethod(ICorDebugThread thread)
+    {
+        string? userCode = null, outermost = null;
+
+        foreach (var frame in WalkFrames(thread))
+        {
+            if (frame is not ICorDebugILFrame il) continue;
+            try
+            {
+                il.GetFunctionToken(out var token);
+                var sym = SymbolsForFrame(il);
+                outermost = sym?.GetMethodName(token) ?? $"0x{token:X8}";
+                if (sym is { HasSymbols: true }) userCode = outermost;
+            }
+            catch { }
+        }
+        return userCode ?? outermost;
     }
 
     IEnumerable<ICorDebugThread> EnumerateThreads()
@@ -1088,6 +1159,7 @@ public sealed class DebugSession : IDisposable
     public void Dispose()
     {
         Terminate();
+        Gc.Dispose();
         _child?.Dispose();
         foreach (var s in _symbols) s.Dispose();
         _symbols.Clear();

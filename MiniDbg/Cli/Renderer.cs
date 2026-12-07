@@ -8,6 +8,9 @@ public sealed class Renderer
 {
     readonly SourceCache _sources = new();
 
+    /// the tui swaps this for its output pane
+    public static TextWriter Out { get; set; } = Console.Out;
+
     /// how many lines of source to show either side of the current line. shared by
     /// stops, frame selection and list, so context is consistent everywhere.
     public int ContextLines { get; set; } = 5;
@@ -43,7 +46,7 @@ public sealed class Renderer
             case DebuggeeOutputEvent output:
                 // dimmed and prefixed so program output never reads as debugger output
                 var tag = output.IsError ? "err|" : "out|";
-                Console.WriteLine(Theme.Dim(tag + " ") + output.Text);
+                Out.WriteLine(Theme.Dim(tag + " ") + output.Text);
                 break;
 
             case DiagnosticEvent diag:
@@ -54,40 +57,40 @@ public sealed class Renderer
     }
 
     public static void Info(string message) =>
-        Console.WriteLine(Theme.Prefix("[minidbg]") + " " + message);
+        Out.WriteLine(Theme.Prefix("[minidbg]") + " " + message);
 
     public static void Fail(string message) =>
-        Console.WriteLine(Theme.Prefix("[minidbg]") + " " + Theme.Error(message));
+        Out.WriteLine(Theme.Prefix("[minidbg]") + " " + Theme.Error(message));
 
     public static void Error(string message) =>
-        Console.WriteLine(Theme.Error("error: " + message));
+        Out.WriteLine(Theme.Error("error: " + message));
 
-    public static void Plain(string message) => Console.WriteLine(message);
+    public static void Plain(string message) => Out.WriteLine(message);
 
     public void ReportStop(DebugSession session, StopKind kind)
     {
         switch (kind)
         {
             case StopKind.Breakpoint:
-                Console.WriteLine();
-                Console.WriteLine(Theme.Banner("*** breakpoint hit ***"));
+                Out.WriteLine();
+                Out.WriteLine(Theme.Banner("*** breakpoint hit ***"));
                 ShowLocation(session, listSource: true);
                 break;
 
             case StopKind.Interrupt:
-                Console.WriteLine();
-                Console.WriteLine(Theme.Banner("*** interrupted ***"));
+                Out.WriteLine();
+                Out.WriteLine(Theme.Banner("*** interrupted ***"));
                 ShowLocation(session, listSource: true);
                 break;
 
             case StopKind.Exception:
-                Console.WriteLine();
+                Out.WriteLine();
                 var ex = session.LastException;
                 var headline = ex is { Unhandled: true } ? "*** unhandled exception ***" : "*** exception thrown ***";
-                Console.WriteLine(Theme.Banner(headline));
+                Out.WriteLine(Theme.Banner(headline));
                 if (ex != null)
                 {
-                    Console.WriteLine($"  {Theme.Error(ex.TypeName)}: {ex.Message}");
+                    Out.WriteLine($"  {Theme.Error(ex.TypeName)}: {ex.Message}");
                 }
                 ShowLocation(session, listSource: true);
                 break;
@@ -97,12 +100,12 @@ public sealed class Renderer
                 break;
 
             case StopKind.Exited:
-                Console.WriteLine();
-                Console.WriteLine(Theme.Banner("*** target exited ***"));
+                Out.WriteLine();
+                Out.WriteLine(Theme.Banner("*** target exited ***"));
                 break;
 
             default:
-                Console.WriteLine(Theme.Banner("*** stopped (unknown reason) ***"));
+                Out.WriteLine(Theme.Banner("*** stopped (unknown reason) ***"));
                 break;
         }
     }
@@ -145,7 +148,7 @@ public sealed class Renderer
             var gutter = current ? Theme.Marker(">") : " ";
             var number = Theme.LineNumber($"{n,5}");
             var text = current ? Theme.CurrentLine(lines[n - 1]) : lines[n - 1];
-            Console.WriteLine($"{gutter} {number}  {text}");
+            Out.WriteLine($"{gutter} {number}  {text}");
         }
     }
 
@@ -159,7 +162,7 @@ public sealed class Renderer
             var where = f.Line > 0
                 ? $"{Path.GetFileName(f.File)}:{f.Line}"
                 : Theme.Dim($"il offset {f.IlOffset}");
-            Console.WriteLine($" {marker} #{f.Index}  {Theme.Name(f.Method)}  at {where}");
+            Out.WriteLine($" {marker} #{f.Index}  {Theme.Name(f.Method)}  at {where}");
         }
 
         // the stack answers "how did I get here"; the source answers "where am I".
@@ -169,7 +172,7 @@ public sealed class Renderer
         var current = frames.FirstOrDefault(f => f.Index == selected);
         if (current is { Line: > 0 })
         {
-            Console.WriteLine();
+            Out.WriteLine();
             ListSource(current.File, current.Line, ContextLines);
         }
     }
@@ -179,14 +182,14 @@ public sealed class Renderer
         if (locals.Count == 0) { Plain("  (no locals in scope)"); return; }
 
         foreach (var local in locals)
-            Console.WriteLine($"  {Theme.Name(local.Name)} = {Theme.Value(local.Value)}");
+            Out.WriteLine($"  {Theme.Name(local.Name)} = {Theme.Value(local.Value)}");
     }
 
     public static void ShowInspect(InspectResult result)
     {
-        Console.WriteLine($"  {Theme.Name(result.Path)} = {Theme.Value(result.Value)}");
+        Out.WriteLine($"  {Theme.Name(result.Path)} = {Theme.Value(result.Value)}");
         foreach (var child in result.Children)
-            Console.WriteLine($"      {Theme.Name(child.Name)} = {Theme.Value(child.Value)}");
+            Out.WriteLine($"      {Theme.Name(child.Name)} = {Theme.Value(child.Value)}");
     }
 
     public static void ShowThreads(IReadOnlyList<ThreadInfo> threads)
@@ -196,8 +199,50 @@ public sealed class Renderer
         foreach (var t in threads)
         {
             var marker = t.IsCurrent ? Theme.Marker("*") : " ";
-            Console.WriteLine($" {marker} thread {t.Id}  {Theme.Dim($"userState=0x{t.UserState:X}")}");
+            var kind = t.IsManaged ? "managed" : "native";
+            var what = t.Name ?? "(unnamed)";
+            if (t.Entry != null) what += $"  runs {t.Entry}";
+            var cpu = $"cpu {t.Cpu.TotalSeconds:0.00}s";
+            var state = string.Join(", ", new[] { StateText(t.UserState), t.OsState }.Where(s => s.Length > 0));
+            var alloc = t.Allocated > 0 ? $"  alloc ~{Bytes(t.Allocated)}" : "";
+            Out.WriteLine($" {marker} thread {t.Id}  {kind}  {what}  {Theme.Dim($"{cpu}{alloc}  {state}")}");
         }
+    }
+
+    /// the runtime's own view of a managed thread (CorDebugUserState flags)
+    public static string StateText(uint state)
+    {
+        var flags = new List<string>();
+        if ((state & 0x04) != 0) flags.Add("background");
+        if ((state & 0x08) != 0) flags.Add("not started");
+        if ((state & 0x20) != 0) flags.Add("sleep/wait/join");
+        if ((state & 0x40) != 0) flags.Add("suspended");
+        if ((state & 0x100) != 0) flags.Add("threadpool");
+        return string.Join(", ", flags);
+    }
+
+    public static string Bytes(double bytes)
+    {
+        string[] units = ["B", "KB", "MB", "GB"];
+        var i = 0;
+        while (bytes >= 1024 && i < units.Length - 1) { bytes /= 1024; i++; }
+        return i == 0 ? $"{bytes:0} B" : $"{bytes:0.0} {units[i]}";
+    }
+
+    public static void ShowGc(GcSnapshot s)
+    {
+        Out.WriteLine($"  gc monitor: {s.Status}");
+        Out.WriteLine($"  collections  gen0 {s.Collections[0]}  gen1 {s.Collections[1]}  gen2 {s.Collections[2]}");
+        Out.WriteLine($"  heap at last gc  gen0 {Bytes(s.HeapBytes[0])}  gen1 {Bytes(s.HeapBytes[1])}  " +
+                      $"gen2 {Bytes(s.HeapBytes[2])}  loh {Bytes(s.HeapBytes[3])}  poh {Bytes(s.HeapBytes[4])}");
+        Out.WriteLine($"  process memory {Bytes(s.PrivateWorkingSet)} (working set {Bytes(s.WorkingSet)} incl. shared)   " +
+                      $"allocated (sampled) {Bytes(s.AllocatedBytes)}");
+
+        foreach (var c in s.Recent.Take(10))
+            Out.WriteLine($"  gc #{c.Count}  gen{c.Generation}  {c.Reason}  {c.Kind}  {c.Ms:0.00} ms");
+
+        foreach (var (type, bytes) in s.TopTypes)
+            Out.WriteLine($"    {Bytes(bytes),10}  {type}");
     }
 
     public static void ShowBreakpoints(IReadOnlyList<BreakpointInfo> breakpoints)
@@ -214,7 +259,7 @@ public sealed class Renderer
             if (bp.Condition is { Length: > 0 }) extra += $"  if {bp.Condition}";
             if (bp.HitCount > 0) extra += Theme.Dim($"  (hit {bp.HitCount})");
 
-            Console.WriteLine($"  {bp.Id}  {bp.File}:{bp.RequestedLine}  [{state}]{extra}");
+            Out.WriteLine($"  {bp.Id}  {bp.File}:{bp.RequestedLine}  [{state}]{extra}");
         }
     }
 }

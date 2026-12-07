@@ -48,7 +48,7 @@ public sealed class ManagedCallback : ICorDebugManagedCallback, ICorDebugManaged
     public void StepComplete(ICorDebugAppDomain pAppDomain, ICorDebugThread pThread, ICorDebugStepper pStepper, int reason)
     {
         // same contract as Breakpoint: staying stopped is the point, but not if we threw
-        try { _session.OnStepComplete(pAppDomain, pThread); }
+        try { if (!_session.OnStepComplete(pAppDomain, pThread, pStepper)) Resume(pAppDomain); }
         catch (Exception ex)
         {
             Console.WriteLine($"[minidbg] step handler failed: {ex.Message}");

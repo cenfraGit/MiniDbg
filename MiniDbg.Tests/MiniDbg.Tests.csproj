@@ -1,7 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
@@ -13,10 +14,9 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
   </ItemGroup>
 
-  <!-- build-order only: the tests drive the built exes, they do not link against them -->
+  <!-- the tests drive the built exes; MiniDbg is also linked for a few unit tests of tui helpers -->
   <ItemGroup>
-    <ProjectReference Include="..\MiniDbg\MiniDbg.csproj"
-                      ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" />
+    <ProjectReference Include="..\MiniDbg\MiniDbg.csproj" />
     <ProjectReference Include="..\DebugProjectTest\DebugProjectTest.csproj"
                       ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" />
   </ItemGroup>

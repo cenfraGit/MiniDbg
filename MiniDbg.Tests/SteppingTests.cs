@@ -1,4 +1,5 @@
 using Xunit;
+using System.Text.RegularExpressions;
 
 namespace MiniDbg.Tests;
 
@@ -47,6 +48,30 @@ public class SteppingTests
 
         Assert.Contains("*** breakpoint hit ***", output);
         Assert.Contains($"at Program.cs:{line + 1}", output);
+    }
+
+    [Fact]
+    public void NextOntoABreakpointDoesNotLeaveAStaleStopBehind()
+    {
+        // stepping around the loop lands back on the breakpoint line, which raises both a
+        // breakpoint and a step-complete. the next step must still move forward one line.
+        var body = MiniDbgRunner.Line("loop-body");
+        var output = MiniDbgRunner.Run(
+            [$"break Program.cs {body}", "run", "next", "next", "next", "next", "next", "next", "where", "exit"]);
+
+        Assert.Equal(2, Regex.Matches(output, @"\*\*\* breakpoint hit \*\*\*").Count);
+        Assert.Contains($"* #0  Program.Counter  at Program.cs:{body + 1}", output);
+    }
+
+    [Fact]
+    public void BreakpointsStillHitWhenTheTargetIsRunAgain()
+    {
+        var body = MiniDbgRunner.Line("loop-body");
+        var output = MiniDbgRunner.Run(
+            [$"break Program.cs {body}", "run", "continue", "continue", "continue", "run", "exit"]);
+
+        Assert.Contains("*** target exited ***", output);
+        Assert.Equal(4, Regex.Matches(output, @"\*\*\* breakpoint hit \*\*\*").Count);
     }
 
     [Fact]

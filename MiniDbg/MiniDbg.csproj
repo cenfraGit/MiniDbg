@@ -13,6 +13,13 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Diagnostics.DbgShim.win-x64" Version="10.0.731102" />
+    <PackageReference Include="Microsoft.Diagnostics.NETCore.Client" Version="0.2.750501" />
+    <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" Version="3.2.8" />
+    <PackageReference Include="Terminal.Gui" Version="2.6.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="MiniDbg.Tests" />
   </ItemGroup>
 
 </Project>

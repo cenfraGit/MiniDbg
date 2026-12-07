@@ -30,6 +30,49 @@ run through the `dotnet` muxer, which means the pid you see is the muxer's.
 (minidbg) continue
 ```
 
+### Full-screen mode
+
+```bash
+./MiniDbg/bin/Debug/net10.0-windows/MiniDbg.exe --tui <path-to-exe>
+```
+
+Full-screen view with source, locals, call stack, threads and output panes. The command
+box at the bottom takes every command below. Source files come from the `.pdb` files next
+to the exe, so a program split over several files or projects lists all of them.
+
+`open` (or Ctrl+O) pops up a filter box over the file list. `open shop` opens the one
+file matching "shop"; if several match it lists them. The file opens at the top, F9 sets a
+breakpoint on its cursor line, and when the program stops in another file the view
+follows it.
+
+| key | |
+|---|---|
+| F5 | run / continue |
+| F6 | pause the running target |
+| F2 | show or hide the memory / GC panel under the source view (also: `memory`) |
+| Ctrl+O | open a source file |
+| F9 | toggle a breakpoint on the cursor line (arrow keys or click to move it) |
+| F10 / F11 / Shift+F11 | next / step / finish |
+| Enter on a pane row | print a local, select a frame, switch thread |
+| Tab | move between panes |
+| Ctrl+Q | quit |
+
+### Threads, memory and GC
+
+`threads` lists every thread in the target, not just the ones the debugging API knows
+about: the OS name (`.NET Finalizer`, `.NET Tiered Compilation Worker`, or whatever you
+set in `Thread.Name`), the method it runs (the outermost frame in your own code), CPU
+time, state, and roughly how much it allocated. Threads that are not managed code (the
+runtime's own helpers) show as `native`. The OS-level columns also work while the target
+is running; the entry method needs it stopped.
+
+`gc` (and the memory panel) read the runtime's GC events: every collection with its
+generation, reason and duration, the heap size per generation as of the last collection,
+and where allocations come from by type and by thread. This works with no breakpoints,
+so you can launch a program and just watch it. Allocation figures are sampled by the
+runtime (about one event per 100 KB), so treat them as proportions, not exact counts.
+While the target is paused at a breakpoint the numbers stop moving.
+
 ### Commands
 
 | | |
@@ -51,7 +94,7 @@ run through the `dotnet` muxer, which means the pid you see is the muxer's.
 | `print <path>` | `print person.Home.City`, `print nums[2]` |
 | `set <path> = <value>` | assign to a primitive |
 | `catch throw\|unhandled\|off` | exception policy |
-| `list [line]`, `threads`, `thread <id>`, `info`, `input <text>` | |
+| `list [line]`, `threads`, `thread <id>`, `gc`, `info`, `input <text>` | |
 
 Flags: `--break Program.cs:63`, `--eval run`, `--attach <pid>`, `--args`,
 `--no-color`, `--no-redirect`.
@@ -60,15 +103,22 @@ A `.minidbgrc` in the working directory runs before the first prompt.
 
 ### Tests
 
-`dotnet test` runs 52 integration tests that drive the real debugger against the real
+`dotnet test` runs integration tests that drive the real debugger against the real
 debuggee over scripted stdin. Line numbers are resolved from `// bp:name` marker comments
 in the fixture, so editing it cannot silently invalidate an assertion.
 
-## Why not Microsoft.Diagnostics.NETCore.Client
+## ICorDebug and Microsoft.Diagnostics.NETCore.Client
 
-That library speaks the diagnostics IPC protocol: EventPipe traces, counters, dumps.
-It has no stop-go execution control, so it cannot set a breakpoint or pause a thread.
-Breakpoints require **ICorDebug**, the unmanaged debugging API, which is what this uses.
+Two different channels into the target, used for different jobs.
+
+**ICorDebug**, the unmanaged debugging API, does everything that needs stop-go control:
+breakpoints, stepping, stacks, locals. The diagnostics library has no way to pause a
+thread, so it cannot do these.
+
+**Microsoft.Diagnostics.NETCore.Client** speaks the diagnostics IPC protocol (EventPipe).
+It is read-only and does not stop anything, which is exactly what the GC monitor wants:
+`Session/GcMonitor.cs` subscribes to the runtime's GC events with it and parses them with
+TraceEvent.
 
 ## How it fits together
 

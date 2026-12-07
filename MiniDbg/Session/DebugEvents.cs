@@ -35,7 +35,19 @@ public enum ExceptionMode
 
 public sealed record ExceptionInfo(string TypeName, string Message, bool Unhandled);
 
-public sealed record ThreadInfo(uint Id, uint UserState, bool IsCurrent);
+/// Id is the os thread id. a thread the runtime manages also has an Entry; the rest
+/// (runtime helpers, native threads) only have what the os can tell us. Name comes from
+/// the os thread description, which is where Thread.Name ends up too.
+public sealed record ThreadInfo(
+    uint Id,
+    uint UserState,
+    bool IsCurrent,
+    bool IsManaged = false,
+    string? Name = null,
+    string? Entry = null,
+    TimeSpan Cpu = default,
+    string OsState = "",
+    long Allocated = 0);
 
 public sealed record BreakpointInfo(
     int Id,

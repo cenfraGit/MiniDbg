@@ -27,7 +27,7 @@ static class Program
         {
             "hang" => RunHang(),
             "threads" => RunThreads(),
-            "crash" => RunCrash(),
+            "crash" => RunCrash(), "gc" => RunGc(),   // one line so the lines below keep their numbers
             _ => RunDefault(),
         };
     }
@@ -131,6 +131,20 @@ static class Program
             spins++;                                                // bp:hang-body
             Thread.Sleep(50);
         }
+    }
+
+    // forces collections and allocations for the gc tests. the monitor needs a moment to
+    // connect before the work and a moment to drain after it, hence the sleeps.
+    static int RunGc()
+    {
+        Thread.Sleep(2000);
+        var keep = new List<byte[]>();
+        for (var i = 0; i < 4000; i++) keep.Add(new byte[5000]);
+        GC.Collect(0);
+        GC.Collect(2);
+        GC.KeepAlive(keep);
+        Thread.Sleep(1500);
+        return 0;
     }
 
     // joined so ordering stays deterministic for assertions
