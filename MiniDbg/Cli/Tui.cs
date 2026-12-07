@@ -88,13 +88,13 @@ sealed class Tui
         _source.Title = "source";
         _source.BorderStyle = LineStyle.Rounded;
         _source.Width = Dim.Percent(65);
-        _source.Height = Dim.Fill(23);
+        _source.Height = Dim.Fill(26);
 
         _memory.Title = "memory / gc";
         _memory.BorderStyle = LineStyle.Rounded;
         _memory.Width = Dim.Percent(65);
         _memory.Y = Pos.Bottom(_source);
-        _memory.Height = 11;
+        _memory.Height = 14;
         _memory.Visible = true;
 
         Pane(_localsView, _locals, "locals");
@@ -328,8 +328,8 @@ sealed class Tui
     {
         var show = !_memory.Visible;
         _memory.Visible = show;
-        // 12 rows are taken by the output pane and command line, 11 more by the memory panel
-        _source.Height = show ? Dim.Fill(23) : Dim.Fill(12);
+        // 12 rows are taken by the output pane and command line, 14 more by the memory panel
+        _source.Height = show ? Dim.Fill(26) : Dim.Fill(12);
         if (show) _memory.Update(_session.Gc.Snapshot(), _session.IsStopped);
         _input.SetFocus();
     }

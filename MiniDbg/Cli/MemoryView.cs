@@ -17,6 +17,7 @@ sealed class MemoryView : View
 
     readonly List<long> _history = [];
     GcSnapshot? _snapshot;
+    int _limit;   // text is cut at this column so the left column never runs into the right one
 
     /// a paused target does not change, so it adds nothing to the history
     public void Update(GcSnapshot snapshot, bool paused)
@@ -35,10 +36,10 @@ sealed class MemoryView : View
 
     void Put(int x, int y, string text, Attribute attr)
     {
-        if (y < 0 || y >= Viewport.Height || x < 0 || x >= Viewport.Width || text.Length == 0) return;
+        if (y < 0 || y >= Viewport.Height || x < 0 || x >= _limit || text.Length == 0) return;
         SetAttribute(attr);
         Move(x, y);
-        AddStr(text.Length > Viewport.Width - x ? text[..(Viewport.Width - x)] : text);
+        AddStr(text.Length > _limit - x ? text[..(_limit - x)] : text);
     }
 
     protected override bool OnDrawingContent(DrawContext? context)
@@ -58,6 +59,7 @@ sealed class MemoryView : View
 
         if (_snapshot is not { } s)
         {
+            _limit = Viewport.Width;
             Put(0, 0, "waiting for the first reading...", dim);
             return true;
         }
@@ -65,43 +67,44 @@ sealed class MemoryView : View
         var width = Viewport.Width;
         var twoColumns = width >= 64;
         var left = twoColumns ? width / 2 : width;
+        _limit = left - (twoColumns ? 1 : 0);
 
         // left column: the process as a whole, then the heap
-        var memory = $"memory {Renderer.Bytes(s.PrivateWorkingSet)}";
-        Put(0, 0, memory, bright);
-        var spark = Sparkline(left - memory.Length - 1);
-        if (spark.Length > 0) Put(memory.Length + 1, 0, spark, gen[0]);
-        else Put(memory.Length + 1, 0, "steady", dim);
+        var span = TimeSpan.FromSeconds(Math.Min(_history.Count, left) * 0.5);
+        Put(0, 0, $"memory {Renderer.Bytes(s.PrivateWorkingSet)}", bright);
+        Put(16, 0, $"(scale 0 - {Renderer.Bytes(_history.Count == 0 ? 0 : _history.Max())}, last {span.TotalSeconds:0}s)", dim);
+        DrawChart(left, gen[0]);
 
-        Put(0, 1, $"allocating {Renderer.Bytes(s.AllocBytesPerSecond)}/s", bright);
-        Put(24, 1, $"working set {Renderer.Bytes(s.WorkingSet)}", dim);
+        const int top = ChartRows + 1;
+        Put(0, top, $"allocating {Renderer.Bytes(s.AllocBytesPerSecond)}/s", bright);
+        Put(24, top, $"working set {Renderer.Bytes(s.WorkingSet)}", dim);
 
-        Put(0, 2, "collections ", bright);
+        Put(0, top + 1, "collections ", bright);
         var x = 12;
         for (var i = 0; i < 3; i++)
         {
             var text = $"{GenNames[i]} {s.Collections[i]}  ";
-            Put(x, 2, text, gen[i]);
+            Put(x, top + 1, text, gen[i]);
             x += text.Length;
         }
 
         // sizes are only reported when a gc finishes, so before the first one there is nothing to show
         if (s.Collections.Sum() == 0)
         {
-            Put(0, 3, "heap: no collection yet", dim);
+            Put(0, top + 2, "heap: no collection yet", dim);
         }
         else
         {
-            Put(0, 3, $"heap after last gc  total {Renderer.Bytes(s.HeapBytes.Sum())}", bright);
+            Put(0, top + 2, $"heap after last gc  total {Renderer.Bytes(s.HeapBytes.Sum())}", bright);
             var barWidth = Math.Clamp(left - 16, 4, 30);
             var biggest = Math.Max(1, s.HeapBytes.Max());
             for (var i = 0; i < 5; i++)
             {
                 var filled = (int)(s.HeapBytes[i] * barWidth / biggest);
-                Put(0, 4 + i, GenNames[i], gen[i]);
-                Put(5, 4 + i, new string('█', filled), gen[i]);
-                Put(5 + filled, 4 + i, new string('░', barWidth - filled), dim);
-                Put(6 + barWidth, 4 + i, Renderer.Bytes(s.HeapBytes[i]), normal);
+                Put(0, top + 3 + i, GenNames[i], gen[i]);
+                Put(5, top + 3 + i, new string('█', filled), gen[i]);
+                Put(5 + filled, top + 3 + i, new string('░', barWidth - filled), dim);
+                Put(6 + barWidth, top + 3 + i, Renderer.Bytes(s.HeapBytes[i]), normal);
             }
         }
 
@@ -109,6 +112,7 @@ sealed class MemoryView : View
 
         // right column: recent collections, then the biggest allocators
         var rx = left + 1;
+        _limit = width;
         var rw = width - rx;
         var recentRows = (Viewport.Height - 2 + 1) / 2;
         var typeRows = Math.Max(0, Viewport.Height - 2 - recentRows);
@@ -127,6 +131,16 @@ sealed class MemoryView : View
             var tail = $"{c.Ms,6:0.0}ms {(int)age.TotalSeconds,3}s";
             Put(rx, 1 + i, $"gen{c.Generation}", tag);
             Put(rx + 5, 1 + i, $"#{c.Count} {c.Reason}{kind}", normal);
+            if (c.HeapAfter > 0)
+            {
+                // heap size once the collection finished, and how it moved since the one before
+                var heap = Renderer.Bytes(c.HeapAfter);
+                var before = i + 1 < s.Recent.Count ? s.Recent[i + 1].HeapAfter : 0;
+                var change = before > 0 ? (c.HeapAfter >= before ? "+" : "-") + Renderer.Bytes(Math.Abs(c.HeapAfter - before)) : "";
+                var growing = before > 0 && c.HeapAfter > before;
+                Put(rx + rw - tail.Length - 24, 1 + i, $"{heap,9} ", normal);
+                Put(rx + rw - tail.Length - 14, 1 + i, $"{change,12}", growing ? gen[1] : dim);
+            }
             Put(rx + rw - tail.Length, 1 + i, tail, dim);
         }
 
@@ -143,13 +157,22 @@ sealed class MemoryView : View
         return true;
     }
 
-    string Sparkline(int width)
+    const int ChartRows = 3;
+
+    /// columns of block characters, 8 steps per row, scaled from zero to the biggest sample
+    void DrawChart(int width, Attribute color)
     {
-        if (width < 4 || _history.Count == 0) return "";
+        if (_history.Count == 0) return;
         var samples = _history.Skip(Math.Max(0, _history.Count - width)).ToList();
-        var lo = samples.Min();
-        var hi = samples.Max();
-        if (hi == lo) return "";
-        return string.Concat(samples.Select(v => Levels[(int)((v - lo) * (Levels.Length - 1) / (hi - lo))]));
+        var max = Math.Max(1, samples.Max());
+        for (var x = 0; x < samples.Count; x++)
+        {
+            var eighths = (int)Math.Ceiling(samples[x] * ChartRows * 8.0 / max);
+            for (var r = 0; r < ChartRows; r++)
+            {
+                var fill = Math.Clamp(eighths - r * 8, 0, 8);
+                if (fill > 0) Put(x, ChartRows - r, Levels[fill - 1].ToString(), color);
+            }
+        }
     }
 }

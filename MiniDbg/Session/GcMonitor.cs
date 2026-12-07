@@ -6,7 +6,9 @@ using MiniDbg.Interop;
 
 namespace MiniDbg.Session;
 
-public sealed record GcCollection(int Count, int Generation, string Reason, string Kind, double Ms, DateTime At);
+/// HeapAfter is the total heap size when the collection finished, 0 if unknown
+public sealed record GcCollection(int Count, int Generation, string Reason, string Kind, double Ms, DateTime At,
+    double StartMs = 0, long HeapAfter = 0);
 
 public sealed record GcSnapshot(
     string Status,
@@ -36,6 +38,7 @@ public sealed class GcMonitor : IDisposable
     int[] _counts = new int[3];
     long[] _heap = new long[5];
     readonly List<GcCollection> _recent = [];
+    readonly List<(double Ms, long Total)> _heapStats = [];
     readonly Dictionary<string, long> _types = [];
     readonly Dictionary<uint, long> _byThread = [];
     readonly Queue<(DateTime At, long Bytes)> _window = new();
@@ -57,6 +60,7 @@ public sealed class GcMonitor : IDisposable
             _counts = new int[3];
             _heap = new long[5];
             _recent.Clear();
+            _heapStats.Clear();
             _types.Clear();
             _byThread.Clear();
             _window.Clear();
@@ -133,7 +137,7 @@ public sealed class GcMonitor : IDisposable
                 if (!_started.Remove(e.Count, out var start)) return;
                 _counts[Math.Clamp(start.Gen, 0, 2)]++;
                 _recent.Add(new GcCollection(e.Count, start.Gen, start.Reason, start.Kind,
-                    e.TimeStampRelativeMSec - start.Ms, DateTime.UtcNow));
+                    e.TimeStampRelativeMSec - start.Ms, DateTime.UtcNow, start.Ms));
                 _recent.Sort((a, b) => b.Count.CompareTo(a.Count));
                 if (_recent.Count > 50) _recent.RemoveAt(_recent.Count - 1);
             }
@@ -142,7 +146,11 @@ public sealed class GcMonitor : IDisposable
         clr.GCHeapStats += e =>
         {
             lock (_lock)
+            {
                 _heap = [e.GenerationSize0, e.GenerationSize1, e.GenerationSize2, e.GenerationSize3, e.GenerationSize4];
+                _heapStats.Add((e.TimeStampRelativeMSec, _heap.Sum()));
+                if (_heapStats.Count > 200) _heapStats.RemoveAt(0);
+            }
         };
 
         clr.GCAllocationTick += e =>
@@ -188,7 +196,13 @@ public sealed class GcMonitor : IDisposable
             var rate = _window.Sum(w => w.Bytes) / (double)windowSeconds;
 
             var top = _types.OrderByDescending(t => t.Value).Take(8).Select(t => (t.Key, t.Value)).ToList();
-            return new GcSnapshot(_status, [.. _counts], [.. _heap], [.. _recent], _allocated, rate, top, _workingSet, _privateWorkingSet);
+            // the heap stats event of a collection comes right after it starts, so match on time
+            var recent = _recent.Select(c =>
+            {
+                var after = _heapStats.FirstOrDefault(h => h.Ms >= c.StartMs);
+                return after.Ms == 0 ? c : c with { HeapAfter = after.Total };
+            }).ToList();
+            return new GcSnapshot(_status, [.. _counts], [.. _heap], recent, _allocated, rate, top, _workingSet, _privateWorkingSet);
         }
     }
 }
