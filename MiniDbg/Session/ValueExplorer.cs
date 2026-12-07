@@ -152,17 +152,10 @@ public sealed class ValueExplorer
                     return Format(has) == "True" ? Format(Field(obj, "value")) : "null";
                 break;
 
-            case "System.Collections.Generic.List`1":
-                if (Number(Field(obj, "_size")) is { } size) return $"{{{shown}}} Count = {size}";
-                break;
-
-            case "System.Collections.Generic.Queue`1" or "System.Collections.Generic.Stack`1":
-                if (Number(Field(obj, "_size")) is { } items) return $"{{{shown}}} Count = {items}";
-                break;
-
-            case "System.Collections.Generic.Dictionary`2" or "System.Collections.Generic.HashSet`1":
-                if (Number(Field(obj, "_count")) is { } count && Number(Field(obj, "_freeCount")) is { } free)
-                    return $"{{{shown}}} Count = {count - free}";
+            case "System.Collections.Generic.List`1" or "System.Collections.Generic.Queue`1"
+                or "System.Collections.Generic.Stack`1" or "System.Collections.Generic.Dictionary`2"
+                or "System.Collections.Generic.HashSet`1":
+                if (CountOfObject(obj) is { } items) return $"{{{shown}}} Count = {items}";
                 break;
         }
 
@@ -263,8 +256,121 @@ public sealed class ValueExplorer
         catch { return null; }
     }
 
+    /// how many items an array or one of the common collections holds, or null
+    public long? CountOf(ICorDebugValue? value)
+    {
+        var target = Unwrap(value);
+        if (target is ICorDebugArrayValue array)
+        {
+            array.GetCount(out var length);
+            return length;
+        }
+
+        return target is ICorDebugObjectValue obj ? CountOfObject(obj) : null;
+    }
+
+    long? CountOfObject(ICorDebugObjectValue obj)
+    {
+        switch (TypeNameOf(obj))
+        {
+            case "System.Collections.Generic.List`1" or "System.Collections.Generic.Queue`1"
+                or "System.Collections.Generic.Stack`1":
+                return Number(Field(obj, "_size"));
+            case "System.Collections.Generic.Dictionary`2" or "System.Collections.Generic.HashSet`1":
+                return Number(Field(obj, "_count")) - Number(Field(obj, "_freeCount"));
+            default:
+                return null;
+        }
+    }
+
+    /// a program value as a plain .net value: bool, char, long, double, string or null.
+    /// false when it is an object with no single value (use its fields instead).
+    public bool TryScalar(ICorDebugValue? value, out object? scalar)
+    {
+        scalar = null;
+        if (value == null) return false;
+
+        try
+        {
+            if (value is ICorDebugReferenceValue reference)
+            {
+                reference.IsNull(out var isNull);
+                if (isNull != 0) return true;
+            }
+
+            var target = Unwrap(value);
+            if (target == null) return false;
+
+            if (target is ICorDebugStringValue)
+            {
+                var text = Format(target);
+                scalar = text.Length >= 2 ? text[1..^1] : "";
+                return true;
+            }
+
+            if (target is ICorDebugObjectValue obj)
+            {
+                var name = TypeNameOf(obj) ?? "";
+                if (PrimitiveWrappers.Contains(name)) return TryScalar(Field(obj, "m_value"), out scalar);
+
+                if (name == "System.Nullable`1")
+                {
+                    if (Field(obj, "hasValue") is { } has && Format(has) == "True") return TryScalar(Field(obj, "value"), out scalar);
+                    return Field(obj, "hasValue") != null;
+                }
+
+                // an enum is its number
+                if (EnumText(obj) != null && Number(Field(obj, "value__")) is { } enumValue)
+                {
+                    scalar = enumValue;
+                    return true;
+                }
+                return false;
+            }
+
+            if (target is ICorDebugArrayValue) return false;
+
+            target.GetElementType(out var type);
+            var shown = ValuePrinter.Format(target);
+            switch (type)
+            {
+                case CorElementType.Boolean: scalar = shown == "True"; return true;
+                case CorElementType.Char: scalar = shown[1]; return true;
+                case CorElementType.R4 or CorElementType.R8:
+                    scalar = double.Parse(shown, System.Globalization.CultureInfo.InvariantCulture);
+                    return true;
+                case CorElementType.U8:
+                    // too big for a long: a double is the closest thing we can compare with
+                    scalar = long.TryParse(shown, out var small) ? small : (double)ulong.Parse(shown);
+                    return true;
+                case CorElementType.I1 or CorElementType.U1 or CorElementType.I2 or CorElementType.U2
+                    or CorElementType.I4 or CorElementType.U4 or CorElementType.I8:
+                    scalar = long.Parse(shown);
+                    return true;
+                default:
+                    return false;
+            }
+        }
+        catch { return false; }
+    }
+
+    /// the local variable a bare name means when it is not a local of the frame itself:
+    /// a variable a closure captured, a local of an async method, or a field of `this`
+    public ICorDebugValue? FindHoisted(string name, IEnumerable<ICorDebugValue> containers)
+    {
+        foreach (var container in containers)
+        {
+            if (Unwrap(container) is not ICorDebugObjectValue obj) continue;
+            var field = Field(obj, f => f == name) ?? Field(obj, f => f.StartsWith($"<{name}>5__", StringComparison.Ordinal));
+            if (field != null) return field;
+        }
+        return null;
+    }
+
     /// a field of an object by name, or null
-    ICorDebugValue? Field(ICorDebugObjectValue obj, string name)
+    ICorDebugValue? Field(ICorDebugObjectValue obj, string name) => Field(obj, f => f == name);
+
+    ICorDebugValue? Field(ICorDebugObjectValue obj, Func<string, bool> matches)
     {
         try
         {
@@ -273,7 +379,7 @@ public sealed class ValueExplorer
             klass.GetModule(out var module);
 
             var fields = _symbolsFor(DebugSession.GetModuleName(module))?.GetFields(typeDef);
-            var match = fields?.FirstOrDefault(f => f.Name == name) ?? default;
+            var match = fields?.FirstOrDefault(f => matches(f.Name)) ?? default;
             if (match.Token == 0) return null;
 
             var owner = ClassFor(module, klass, typeDef, match.DeclaringType);

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.InteropServices;
 using MiniDbg.Interop;
 
@@ -77,8 +78,8 @@ public static class ValuePrinter
                 CorElementType.U4 => ((uint)Marshal.ReadInt32(buf)).ToString(),
                 CorElementType.I8 => Marshal.ReadInt64(buf).ToString(),
                 CorElementType.U8 => ((ulong)Marshal.ReadInt64(buf)).ToString(),
-                CorElementType.R4 => BitConverter.Int32BitsToSingle(Marshal.ReadInt32(buf)).ToString(),
-                CorElementType.R8 => BitConverter.Int64BitsToDouble(Marshal.ReadInt64(buf)).ToString(),
+                CorElementType.R4 => BitConverter.Int32BitsToSingle(Marshal.ReadInt32(buf)).ToString(CultureInfo.InvariantCulture),
+                CorElementType.R8 => BitConverter.Int64BitsToDouble(Marshal.ReadInt64(buf)).ToString(CultureInfo.InvariantCulture),
                 CorElementType.I or CorElementType.U => $"0x{Marshal.ReadInt64(buf):X}",
                 _ => $"<{type}>",
             };

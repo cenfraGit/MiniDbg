@@ -22,6 +22,27 @@ public class BreakpointControlTests
     }
 
     [Fact]
+    public void ConditionsCanBeFullExpressions()
+    {
+        var line = MiniDbgRunner.Line("loop-body");
+        var output = MiniDbgRunner.Run(
+            [$"break Program.cs {line} if i > 1 && i * 2 < 5 && username == \"Developer\"", "run", "locals", "continue", "exit"]);
+
+        // only i == 2 satisfies all three parts
+        Assert.Equal(1, MiniDbgRunner.CountOccurrences(output, Hit));
+        Assert.Contains("i = 2", output);
+    }
+
+    [Fact]
+    public void ABrokenConditionStopsInsteadOfSilentlyNeverFiring()
+    {
+        var line = MiniDbgRunner.Line("loop-body");
+        var output = MiniDbgRunner.Run([$"break Program.cs {line} if nothing == 1", "run", "exit"]);
+
+        Assert.Contains(Hit, output);
+    }
+
+    [Fact]
     public void ConditionCountsEveryEvaluationAsAHit()
     {
         var line = MiniDbgRunner.Line("loop-body");

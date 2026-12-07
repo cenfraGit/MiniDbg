@@ -19,6 +19,9 @@ sealed class Commands(DebugSession session, Renderer renderer, Options options)
 
     public string? Target { get; set; } = options.Target;
 
+    // the text after the command word with its spacing intact, which expressions need
+    string _args = "";
+
     public Outcome Execute(string line)
     {
         var parts = line.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
@@ -26,6 +29,7 @@ sealed class Commands(DebugSession session, Renderer renderer, Options options)
 
         var cmd = parts[0].ToLowerInvariant();
         var rest = parts.Skip(1).ToArray();
+        _args = line.Trim()[parts[0].Length..].Trim();
 
         try
         {
@@ -170,8 +174,8 @@ sealed class Commands(DebugSession session, Renderer renderer, Options options)
 
             case "print" or "p":
                 if (!session.IsStopped) { Renderer.Error("not stopped"); break; }
-                if (rest.Length == 0) { Renderer.Error("usage: print <name>[.field][[index]]"); break; }
-                var result = session.Evaluate(string.Concat(rest), out var why);
+                if (rest.Length == 0) { Renderer.Error("usage: print <expression>   e.g. print person.Home.City or print count * 2 + 1"); break; }
+                var result = session.Evaluate(_args, out var why);
                 if (result == null) { Renderer.Error(why); break; }
                 Renderer.ShowInspect(result);
                 break;

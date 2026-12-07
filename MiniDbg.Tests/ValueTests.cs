@@ -173,6 +173,86 @@ public class ValueTests
         }
     }
 
+    [Theory]
+    [InlineData("i * 2 + 1", "-83")]
+    [InlineData("i + 100", "58")]
+    [InlineData("i / 5", "-8")]
+    [InlineData("i % 5", "-2")]
+    [InlineData("-i", "42")]
+    [InlineData("ui + 1", "4000000001")]
+    [InlineData("d * 2", "4.5")]
+    [InlineData("f + d", "3.75")]
+    [InlineData("!yes", "False")]
+    [InlineData("i < 0 && yes", "True")]
+    [InlineData("text == \"hi\"", "True")]
+    [InlineData("text + \"!\"", "\"hi!\"")]
+    [InlineData("text.Length", "2")]
+    [InlineData("text[1]", "'i'")]
+    [InlineData("c == 'x'", "True")]
+    [InlineData("none == null", "True")]
+    [InlineData("maybe + 1", "10")]
+    [InlineData("col == 5", "True")]
+    public void ExpressionsOverLocalsGiveTheRightAnswer(string expression, string expected)
+    {
+        var output = Stop("primitives", $"print {expression}");
+        HasLocal(output, expression, expected);
+    }
+
+    [Theory]
+    [InlineData("1 / 0", "division by zero")]
+    [InlineData("i +", "expression ends too soon")]
+    [InlineData("nope + 1", "no local, argument or field named nope")]
+    [InlineData("text * 2", "can not use")]
+    [InlineData("i && yes", "true or false")]
+    public void BadExpressionsReportWhatIsWrong(string expression, string message)
+    {
+        var output = Stop("primitives", $"print {expression}");
+        Assert.Contains(message, output);
+    }
+
+    [Theory]
+    [InlineData("numbers[1] + numbers[2]", "13")]
+    [InlineData("numbers.Length", "3")]
+    [InlineData("numbers[numbers.Length - 1]", "7")]
+    [InlineData("list.Next.Value + 10", "12")]
+    [InlineData("missing == null", "True")]
+    [InlineData("words[0] + words[1]", "\"ab\"")]
+    [InlineData("jagged[1][1] * 2", "6")]
+    public void ExpressionsReachIntoArraysAndObjects(string expression, string expected)
+    {
+        var output = Stop("objects", $"print {expression}");
+        HasLocal(output, expression, expected);
+    }
+
+    [Fact]
+    public void IndexingPastTheEndOfAnArrayIsAnError() =>
+        Assert.Contains("out of range", Stop("objects", "print numbers[numbers.Length]"));
+
+    [Theory]
+    [InlineData("list.Count - 1", "2")]
+    [InlineData("list[0] + list[2]", "40")]
+    [InlineData("map.Count", "1")]
+    public void ExpressionsKnowCollectionCounts(string expression, string expected)
+    {
+        var output = Stop("collections", $"print {expression}");
+        HasLocal(output, expression, expected);
+    }
+
+    [Fact]
+    public void ExpressionsSeeClosureCapturesAndAsyncLocals()
+    {
+        HasLocal(Stop("closures", "print captured * 2"), "captured * 2", "22");
+        HasLocal(Stop("closures", "print captured"), "captured", "11");
+        HasLocal(Stop("async", "print before + after"), "before + after", "3");
+    }
+
+    [Fact]
+    public void ExpressionsKeepTheirSpacingInsideStrings()
+    {
+        // two spaces inside the literal must survive
+        HasLocal(Stop("primitives", "print \"a  b\" + text"), "\"a  b\" + text", "\"a  bhi\"");
+    }
+
     [Fact]
     public void ClosureCapturesAreShownAsLocals()
     {

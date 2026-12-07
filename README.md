@@ -102,7 +102,7 @@ While the target is paused at a breakpoint the numbers stop moving.
 | `listsize <n>` | lines of source shown either side (default 5) |
 | `frame <n>`, `up`, `down` | pick which frame to inspect |
 | `locals` | locals and arguments of the selected frame |
-| `print <path>` | `print person.Home.City`, `print nums[2]` |
+| `print <expression>` | `print person.Home.City`, `print nums[2]`, `print count * 2 + 1`, `print list.Count - 1`, `print name == "Ada" && age > 30` |
 | `set <path> = <value>` | assign to a primitive |
 | `catch throw\|unhandled\|off` | exception policy |
 | `list [line]`, `threads`, `thread <id or name>`, `gc`, `info`, `input <text>` | |
@@ -331,11 +331,26 @@ For the record, these are adjacent and easy to transpose:
 | ICorDebugStringValue | `CC7BCAFD-...` |
 | ICorDebugValueEnum | `CC7BCB0A-...` |
 
+## Expressions
+
+`print` and breakpoint conditions (`break Program.cs 63 if i > 1 && name == "Ada"`) take
+C# expressions over the locals, arguments, closure captures, async locals and fields of
+`this`: names, `.field`, `[index]`, literals, `( )`, `!`, unary `-`, `* / %`, `+ -`,
+`< > <= >=`, `== !=`, `&&`, `||`. Arithmetic follows C# (integer division truncates,
+numbers widen to double, `+` joins strings, `&&` and `||` stop early). `.Length` and
+`.Count` work on arrays, strings and the common collections. Enums compare as numbers.
+
+The parser (`Expressions/ExpressionParser.cs`) is hand written and produces a small tree
+of records. The evaluator (`ExpressionEvaluator.cs`) only reads that tree, so another
+front end, such as one generated from an ANTLR C# grammar, can replace the parser without
+touching the evaluator.
+
 ## Not implemented
 
-Full C# expression evaluation and function/property evaluation (`ICorDebugEval`) - it can
-deadlock the debuggee and is a project on its own. `print` and breakpoint conditions are
-deliberately path navigators, not evaluators: nothing they do can run code in the target.
+Method and property calls inside expressions (`ICorDebugEval`) - running code in the
+target can deadlock it and is a project on its own. Expressions only read values, so nothing
+they do can change what the program does. That is also why `list.Count` and `array.Length`
+are worked out from the object's fields instead of calling the property.
 
 Edit-and-continue, data watchpoints, mixed-mode native debugging, Windows (non-portable)
 PDBs, .NET Framework targets. Linux and the DAP server are planned but not started.

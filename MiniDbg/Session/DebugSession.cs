@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
+using MiniDbg.Expressions;
 using MiniDbg.Interop;
 using MiniDbg.Symbols;
 
@@ -467,41 +468,10 @@ public sealed class DebugSession : IDisposable
         finally { Marshal.Release(pa); Marshal.Release(pb); }
     }
 
-    /// supports "<path> <op> <literal>" only. deliberately not a c# expression parser:
-    /// anything richer would mean running code in the debuggee.
-    public bool ConditionHolds(string condition)
-    {
-        var ops = new[] { "==", "!=", ">=", "<=", ">", "<" };
-        var op = ops.FirstOrDefault(condition.Contains);
-        if (op == null) return true;
-
-        var index = condition.IndexOf(op, StringComparison.Ordinal);
-        var left = condition[..index].Trim();
-        var right = condition[(index + op.Length)..].Trim().Trim('"');
-
-        var evaluated = Evaluate(left, out _);
-        if (evaluated == null) return true;
-
-        var actual = evaluated.Value.Trim('"');
-
-        if (double.TryParse(actual, out var a) && double.TryParse(right, out var b))
-        {
-            return op switch
-            {
-                "==" => a == b, "!=" => a != b,
-                ">" => a > b, "<" => a < b,
-                ">=" => a >= b, "<=" => a <= b,
-                _ => true,
-            };
-        }
-
-        return op switch
-        {
-            "==" => actual == right,
-            "!=" => actual != right,
-            _ => true,
-        };
-    }
+    /// a condition is any expression `print` understands. anything that does not come out
+    /// as false, including one that fails to evaluate, stops the program, so a typo in a
+    /// condition shows up as a stop instead of a breakpoint that silently never fires.
+    public bool ConditionHolds(string condition) => Evaluate(condition, out _)?.Value != "False";
 
     /// returns true if the debuggee should stay stopped for this exception
     internal bool OnException(ICorDebugAppDomain appDomain, ICorDebugThread thread, CorDebugExceptionCallbackType kind)
@@ -725,7 +695,33 @@ public sealed class DebugSession : IDisposable
     SymbolReader? SymbolsForModule(string modulePath) =>
         _symbols.FirstOrDefault(s => string.Equals(s.ModulePath, modulePath, StringComparison.OrdinalIgnoreCase));
 
-    /// resolves "person.Home.City" or "numbers[2]" against the selected frame
+    /// finds a name in the frame: a local, an argument, then whatever a closure, an async
+    /// method or `this` keeps it in
+    ICorDebugValue? FindRoot(ICorDebugILFrame frame, uint token, uint ip, string name)
+    {
+        var sym = SymbolsForFrame(frame);
+        var locals = sym?.GetLocalNames(token, ip) ?? new Dictionary<int, string>();
+        var args = sym?.GetParameterNames(token) ?? new Dictionary<int, string>();
+
+        foreach (var (slot, local) in locals)
+            if (local == name && frame.GetLocalVariable((uint)slot, out var v) >= 0 && v != null) return v;
+
+        foreach (var (index, arg) in args)
+            if (arg == name && frame.GetArgument((uint)index, out var v) >= 0 && v != null) return v;
+
+        var containers = new List<ICorDebugValue>();
+        foreach (var (slot, local) in locals)
+            if (local.StartsWith("CS$<>8__locals", StringComparison.Ordinal)
+                && frame.GetLocalVariable((uint)slot, out var closure) >= 0 && closure != null)
+                containers.Add(closure);
+        if (args.TryGetValue(0, out var self) && self == "this" && frame.GetArgument(0, out var thisValue) >= 0 && thisValue != null)
+            containers.Add(thisValue);
+
+        return Explorer.FindHoisted(name, containers);
+    }
+
+    /// resolves "person.Home.City", "numbers[2]" or a computed expression such as
+    /// "count * 2 + 1" against the selected frame
     public InspectResult? Evaluate(string path, out string error)
     {
         error = "";
@@ -734,6 +730,29 @@ public sealed class DebugSession : IDisposable
             error = "no managed frame";
             return null;
         }
+
+        var tree = ExpressionParser.TryParse(path, out var syntaxError);
+
+        InspectResult? Compute(out string why)
+        {
+            why = "";
+            try
+            {
+                var evaluator = new ExpressionEvaluator(Explorer, name => FindRoot(ilFrame!, token, ip, name));
+                var computed = evaluator.Evaluate(tree!);
+                return computed is ICorDebugValue found
+                    ? new InspectResult(path, Explorer.Format(found), Explorer.Children(found))
+                    : new InspectResult(path, ExpressionEvaluator.Display(computed), []);
+            }
+            catch (Exception ex) when (ex is ExpressionEvaluator.EvalException or OverflowException)
+            {
+                why = ex.Message;
+                return null;
+            }
+        }
+
+        // anything more than a plain path is computed instead of followed
+        if (tree != null && !ExpressionParser.IsPlainPath(tree)) return Compute(out error);
 
         var steps = path.Split(new[] { '.', '[' }, 2);
         var head = steps[0];
@@ -749,10 +768,25 @@ public sealed class DebugSession : IDisposable
             foreach (var (index, name) in sym?.GetParameterNames(token) ?? new Dictionary<int, string>())
                 if (name == head && ilFrame!.GetArgument((uint)index, out var v) >= 0) { root = v; break; }
 
-        if (root == null) { error = $"no local or argument named {head}"; return null; }
+        root ??= FindRoot(ilFrame!, token, ip, head);
+        if (root == null)
+        {
+            // text that is not a path and not an expression is most likely a typo in one
+            error = tree == null && path.Any(c => !char.IsLetterOrDigit(c) && c is not ('_' or '.' or '[' or ']'))
+                ? syntaxError
+                : $"no local or argument named {head}";
+            return null;
+        }
 
         var value = tail.Length == 0 ? root : Explorer.Resolve(root, tail, out error);
-        if (value == null && error.Length > 0) return null;
+        if (value == null && error.Length > 0)
+        {
+            // not a field, but possibly something worked out such as numbers.Length or text[1].
+            // if that fails too the original message is the more useful one.
+            var computed = tree != null ? Compute(out _) : null;
+            if (computed != null) error = "";
+            return computed;
+        }
 
         return new InspectResult(path, Explorer.Format(value), Explorer.Children(value));
     }
