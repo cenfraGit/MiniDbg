@@ -277,6 +277,39 @@ public class JsonModeTests
     }
 
     [Fact]
+    public void HelpSaysWhereTheExeAndTheSourceLive()
+    {
+        var help = Client("--help").Out;
+        Assert.Contains("MiniDbg.exe", help);
+        Assert.Contains(MiniDbgRunner.RepoRoot.TrimEnd('\\', '/'), help);
+        Assert.Contains("--feedback", Client("--help", "agent").Out);
+    }
+
+    [Fact]
+    public void FeedbackIsAppendedToTheLogWithItsFolder()
+    {
+        var home = Path.Combine(Path.GetTempPath(), "minidbg-fb-" + Guid.NewGuid().ToString("N")[..8]);
+        Environment.SetEnvironmentVariable("MINIDBG_HOME", home);
+        try
+        {
+            Assert.Contains("no feedback yet", Client("--feedback").Out);
+            Client("--feedback", "print", "can", "not", "call", "methods");
+            Client("--feedback", "second one");
+
+            var log = File.ReadAllText(Path.Combine(home, "feedback.md"));
+            Assert.Contains("print can not call methods", log);
+            Assert.Contains("second one", log);
+            Assert.Equal(2, log.Split("## ").Length - 1);
+            Assert.Contains("print can not call methods", Client("--feedback").Out);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("MINIDBG_HOME", null);
+            try { Directory.Delete(home, true); } catch { }
+        }
+    }
+
+    [Fact]
     public void StepsReportTheNewLine()
     {
         var line = MiniDbgRunner.Line("primitives", MiniDbgRunner.ValuesSource);

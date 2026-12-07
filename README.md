@@ -387,6 +387,16 @@ MiniDbg.exe --stop bug1                    # ends the session and the target
   user only), one client at a time. Names are 1 to 32 letters, digits, `-` or `_`.
 - A session nobody talks to for 30 minutes ends itself and kills its target.
 
+### For agents in other repos
+
+`MiniDbg.exe --help` prints the usage plus where the exe, this source and the feedback log
+are. `MiniDbg.exe --help agent` is a short guide an agent can follow. To wire up another
+repo, add one line to its CLAUDE.md: "to debug .NET, run `<path>\MiniDbg.exe --help agent`".
+
+`MiniDbg.exe --feedback "text"` appends a dated entry (with the folder it was run from) to
+`~/.minidbg/feedback.md`; with no text it prints the log. It is append-only. The source path
+in `--help` is baked in at build time, so it is the folder the exe was built from.
+
 ## Expressions
 
 `print` and breakpoint conditions (`break Program.cs 63 if i > 1 && name == "Ada"`) take

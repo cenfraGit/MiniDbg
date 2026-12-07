@@ -13,6 +13,8 @@ public static class Program
         if (argv.Length > 0)
             switch (argv[0])
             {
+                case "--help" or "-h" or "/?": return Help.Show(argv.Length > 1 ? argv[1] : null);
+                case "--feedback": return Help.Feedback(string.Join(' ', argv[1..]));
                 case "--sessions": return Sessions.List();
                 case "--start" when argv.Length >= 2: return Sessions.Start(argv[1], argv[2..]);
                 case "--send" when argv.Length >= 3: return Sessions.Send(argv[1], string.Join(' ', argv[2..]));

@@ -20,6 +20,8 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="MiniDbg.Tests" />
+    <!-- lets the help text tell other agents where the source lives -->
+    <AssemblyMetadata Include="SourceDir" Value="$(MSBuildProjectDirectory)" />
   </ItemGroup>
 
 </Project>
