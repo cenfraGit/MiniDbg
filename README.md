@@ -56,7 +56,7 @@ minidbg --tui DebugProjectTest/bin/Debug/net10.0/DebugProjectTest.exe --args all
 |---|---|
 | F5 | run / continue |
 | F6 | pause the running target |
-| F2 | show or hide the memory / GC panel under the source view (also: `memory`) |
+| F2 | show or hide the memory / GC panel under the source view, shown by default (also: `memory`) |
 | Ctrl+O | open a source file |
 | F9 | toggle a breakpoint on the cursor line (arrow keys or click to move it) |
 | F10 / F11 / Shift+F11 | next / step / finish |

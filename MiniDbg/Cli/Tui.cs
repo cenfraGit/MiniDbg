@@ -88,14 +88,14 @@ sealed class Tui
         _source.Title = "source";
         _source.BorderStyle = LineStyle.Rounded;
         _source.Width = Dim.Percent(65);
-        _source.Height = Dim.Fill(12);
+        _source.Height = Dim.Fill(23);
 
         _memory.Title = "memory / gc";
         _memory.BorderStyle = LineStyle.Rounded;
         _memory.Width = Dim.Percent(65);
         _memory.Y = Pos.Bottom(_source);
         _memory.Height = 11;
-        _memory.Visible = false;
+        _memory.Visible = true;
 
         Pane(_localsView, _locals, "locals");
         _localsView.X = Pos.Right(_source);
