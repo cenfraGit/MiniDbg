@@ -35,6 +35,8 @@ public sealed class DebugSession : IDisposable
     DbgShim.RuntimeStartupCallback? _startupCallback;
     IntPtr _unregisterToken;
     uint _pid;
+    // kept open so the exit code can still be read after the process is gone
+    IntPtr _proc;
     LaunchedProcess? _child;
     bool _attached;
     bool _detached;
@@ -74,6 +76,41 @@ public sealed class DebugSession : IDisposable
 
     public bool IsRunning => _running;
     public bool HasExited => _exited;
+
+    /// how the target ended, once it has. null while it runs or when it could not be read.
+    public int? ExitCode
+    {
+        get
+        {
+            // read on demand: the process cannot finish dying while we are still inside the
+            // exit callback, so waiting for it there would only time out
+            // (the process object in the framework refuses processes it did not start)
+            if (_exitCode == null && _exited && _proc != IntPtr.Zero
+                && WaitForSingleObject(_proc, 2000) == 0 && GetExitCodeProcess(_proc, out var code))
+                _exitCode = unchecked((int)code);
+            return _exitCode;
+        }
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    static extern bool GetExitCodeProcess(IntPtr handle, out uint code);
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    static extern uint WaitForSingleObject(IntPtr handle, uint ms);
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    static extern bool CloseHandle(IntPtr handle);
+
+    void CloseProc()
+    {
+        if (_proc != IntPtr.Zero) CloseHandle(_proc);
+        _proc = IntPtr.Zero;
+    }
+
+    int? _exitCode;
     public bool IsStopped => _stoppedThread != null;
 
     void Emit(DebugEvent e) => Event?.Invoke(e);
@@ -160,6 +197,7 @@ public sealed class DebugSession : IDisposable
 
         _child = ProcessLauncher.Start(cmdline, workDir, env, redirectStdio);
         _pid = _child.Pid;
+        _proc = OpenProcess(0x101000, false, _pid);
         Emit(new LaunchedEvent(_pid));
 
         if (redirectStdio)
@@ -213,6 +251,8 @@ public sealed class DebugSession : IDisposable
         _symbols.Clear();
         _modulesSeen = 0;
         _exited = false;
+        _exitCode = null;
+        CloseProc();
         _child?.Dispose();
         _child = null;
 
@@ -235,6 +275,7 @@ public sealed class DebugSession : IDisposable
         ForgetPreviousProcess();
 
         _pid = pid;
+        _proc = OpenProcess(0x101000, false, _pid);
         _attached = true;
 
         var ready = new SemaphoreSlim(0);
@@ -1199,6 +1240,7 @@ public sealed class DebugSession : IDisposable
         Terminate();
         Gc.Dispose();
         _child?.Dispose();
+        CloseProc();
         foreach (var s in _symbols) s.Dispose();
         _symbols.Clear();
     }

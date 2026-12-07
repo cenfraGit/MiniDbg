@@ -363,6 +363,29 @@ Every reply has `ok`, `cmd`, `state` and the `id` if one was sent:
   `"status":"running"`. `wait` waits again, `interrupt` stops it.
 - A failed command is `"ok":false` with an `error`; the session carries on. Bad JSON gets an
   error reply too. Closing stdin ends the session.
+- Once the program has exited, `state.exitCode` is how it ended.
+- `state.stop.file` is only sent when it differs from the previous reply (and always on the
+  first stop of a connection), since the full path on every reply is just noise.
+
+### Sessions that outlive a command
+
+Over stdin the debugger dies with the pipe, so an agent that runs one shell command at a time
+can not use it. A named session keeps the debugger and the target alive in the background:
+
+```bash
+MiniDbg.exe --start bug1 <path-to-exe>     # returns once the session is ready
+MiniDbg.exe --send bug1 "break Program.cs:63"
+MiniDbg.exe --send bug1 "run"              # prints one JSON reply line
+MiniDbg.exe --send bug1 "print i * 2"      # same stopped program, new process
+MiniDbg.exe --sessions                     # name, pid, target
+MiniDbg.exe --stop bug1                    # ends the session and the target
+```
+
+- `--send` exit code: 0 when the reply is `ok`, 1 when it is not, 2 when there is no such
+  session. For a long run use `{"cmd":"run","timeoutMs":5000}` and then `wait` / `interrupt`.
+- Under the hood `--serve NAME` is the same protocol on a named pipe (`minidbg-NAME`, current
+  user only), one client at a time. Names are 1 to 32 letters, digits, `-` or `_`.
+- A session nobody talks to for 30 minutes ends itself and kills its target.
 
 ## Expressions
 

@@ -212,6 +212,71 @@ public class JsonModeTests
     }
 
     [Fact]
+    public void ExitedRepliesCarryTheExitCode()
+    {
+        var lines = Talk(["run", "exit"]);
+        var state = lines.Skip(1).Single(l => l.GetProperty("cmd").GetString() == "run").GetProperty("state");
+        Assert.Equal("exited", state.GetProperty("status").GetString());
+        Assert.Equal(0, state.GetProperty("exitCode").GetInt32());
+    }
+
+    [Fact]
+    public void TheFilePathIsOnlySentWhenItChanges()
+    {
+        var lines = Talk([ValuesStop("primitives"), "run", "next", "exit"], MiniDbgRunner.ValuesExe);
+
+        var run = lines.Skip(1).Single(l => l.GetProperty("cmd").GetString() == "run");
+        Assert.True(run.GetProperty("state").GetProperty("stop").TryGetProperty("file", out _));
+
+        var next = lines.Skip(1).Single(l => l.GetProperty("cmd").GetString() == "next");
+        Assert.False(next.GetProperty("state").GetProperty("stop").TryGetProperty("file", out _));
+    }
+
+    static (int Code, string Out) Client(params string[] args)
+    {
+        var psi = new ProcessStartInfo(MiniDbgRunner.DebuggerExe) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        foreach (var a in args) psi.ArgumentList.Add(a);
+        using var p = Process.Start(psi)!;
+        var text = p.StandardOutput.ReadToEnd();
+        p.WaitForExit(60_000);
+        return (p.ExitCode, text);
+    }
+
+    [Fact]
+    public void ASessionKeepsItsStateBetweenSeparateCommands()
+    {
+        var name = "t" + Guid.NewGuid().ToString("N")[..8];
+        var line = MiniDbgRunner.Line("primitives", MiniDbgRunner.ValuesSource);
+        try
+        {
+            Assert.Equal(0, Client("--start", name, MiniDbgRunner.ValuesExe).Code);
+            Assert.Contains(name, Client("--sessions").Out);
+
+            Assert.Equal(0, Client("--send", name, $"break Program.cs {line}").Code);
+            var run = Client("--send", name, "run");
+            Assert.Equal(0, run.Code);
+            Assert.Contains("\"status\":\"stopped\"", run.Out);
+
+            // a separate process, same stopped program
+            var locals = Client("--send", name, "print i");
+            Assert.Equal(0, locals.Code);
+            Assert.Contains("-42", locals.Out);
+
+            // a failed command is exit code 1
+            Assert.Equal(1, Client("--send", name, "frobnicate").Code);
+
+            Assert.Equal(0, Client("--stop", name).Code);
+            Assert.DoesNotContain(name, Client("--sessions").Out);
+            Assert.Equal(2, Client("--send", name, "info").Code);
+        }
+        finally
+        {
+            Client("--stop", name);
+            MiniDbgRunner.KillStrays();
+        }
+    }
+
+    [Fact]
     public void StepsReportTheNewLine()
     {
         var line = MiniDbgRunner.Line("primitives", MiniDbgRunner.ValuesSource);

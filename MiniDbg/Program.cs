@@ -9,6 +9,19 @@ public static class Program
     [MTAThread]
     public static int Main(string[] argv)
     {
+        // client side of persistent sessions: talk to a server, never debug in this process
+        if (argv.Length > 0)
+            switch (argv[0])
+            {
+                case "--sessions": return Sessions.List();
+                case "--start" when argv.Length >= 2: return Sessions.Start(argv[1], argv[2..]);
+                case "--send" when argv.Length >= 3: return Sessions.Send(argv[1], string.Join(' ', argv[2..]));
+                case "--stop" when argv.Length == 2: return Sessions.Stop(argv[1]);
+                case "--start" or "--send" or "--stop":
+                    Console.Error.WriteLine("usage: --start NAME target [args] | --send NAME request | --stop NAME | --sessions");
+                    return 2;
+            }
+
         var options = Options.Parse(argv);
         if (options.NoColor) Theme.Disable();
 
@@ -17,6 +30,7 @@ public static class Program
         if (!options.Json) renderer.Attach(session);
         var commands = new Commands(session, renderer, options);
 
+        if (options.Serve != null) return JsonMode.Serve(session, renderer, commands, options);
         if (options.Json) return JsonMode.Run(session, renderer, commands, options);
         if (options.Tui) return Tui.Run(session, renderer, commands, options);
 
@@ -120,6 +134,7 @@ sealed class Options
     public bool NoRedirect;
     public bool Tui = true;
     public bool Json;
+    public string? Serve;
 
     public static Options Parse(string[] argv)
     {
@@ -138,6 +153,12 @@ sealed class Options
                     options.Tui = false;
                     break;
                 case "--json":
+                    options.Json = true;
+                    options.Tui = false;
+                    options.NoColor = true;
+                    break;
+                case "--serve" when i + 1 < argv.Length:
+                    options.Serve = argv[++i];
                     options.Json = true;
                     options.Tui = false;
                     options.NoColor = true;
